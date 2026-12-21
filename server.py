@@ -5,14 +5,24 @@ from PIL import Image
 from sklearn.feature_extraction.text import TfidfVectorizer
 from email import policy
 from email.parser import BytesParser
-import re, io, csv, json, hashlib
+import os, re, io, csv, json, hashlib
 
 app = Flask(__name__,static_folder="public")
 app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
 
+app.config["POSTGRES_URL"] = os.environ.get("DATABASE_URL")
+host = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+if (os.getenv("RENDER") or host) and not (host and app.config["POSTGRES_URL"]):
+    raise RuntimeError("Missing Render host or DATABASE_URL")
+if app.config["POSTGRES_URL"] and not host:
+    raise RuntimeError("Missing RENDER_EXTERNAL_HOSTNAME")
+
 @app.before_request
 def local():
-    if request.host not in ("127.0.0.1:8791", "localhost:8791","127.0.0.1:8792","localhost:8792"):
+    if host:
+        if request.host != host:
+            abort(403)
+    elif request.host not in ("127.0.0.1:8791", "localhost:8791","127.0.0.1:8792","localhost:8792"):
         abort(403)
     if request.method == "POST" and request.headers.get("X-SatyaKhoj") != "1":
         abort(403)

@@ -1,4 +1,4 @@
-"""SQLite case store and reproducible comparisons. All writes run under a case revision lock."""
+"""Shared case store and reproducible comparisons. All writes run under a case revision lock."""
 import io, os, json, sqlite3, hashlib, csv
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS cases (
  zone INTEGER, officer TEXT, reference TEXT, sample INTEGER DEFAULT 0, archived INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS claims (
  id INTEGER PRIMARY KEY, cid INTEGER REFERENCES cases, body TEXT, kind TEXT, place TEXT,
- start TEXT, end TEXT, ref TEXT, archived INTEGER DEFAULT 0);
+ start TEXT, "end" TEXT, ref TEXT, archived INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS files (
  id INTEGER PRIMARY KEY, cid INTEGER REFERENCES cases, name TEXT, sha TEXT, content BLOB,
  device TEXT, linked INTEGER, correction INTEGER DEFAULT 0, skipped TEXT, archived INTEGER DEFAULT 0,
@@ -34,10 +34,17 @@ CREATE INDEX IF NOT EXISTS event_file ON events(fid);
 
 def db():
     if 'db' not in g:
+        if current_app.config.get("POSTGRES_URL"):
+            from cloud import Postgres
+            g.db = Postgres(current_app.config["POSTGRES_URL"])
+            return g.db
         g.db = sqlite3.connect(current_app.config['DATABASE'],timeout=8)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys=ON")
     return g.db
+
+def insert_id(sql, args=()):
+    return db().execute(sql + " RETURNING id", args).fetchone()["id"]
 
 def rows(sql,*args):
     return [dict(row) for row in db().execute(sql,args)]
@@ -63,8 +70,8 @@ def save_file(extract,c,name,data,device,linked):
     return store_file(c,name,data,device,linked,parsed)
 
 def store_file(c,name,data,device,linked,parsed):
-    fid=db().execute("""INSERT INTO files(cid,name,sha,content,device,linked,skipped)
-        VALUES(?,?,?,?,?,?,?)""",(c['id'],name,parsed['sha'],data,device,linked,json.dumps([parsed['skip'],parsed['errors']]))).lastrowid
+    fid=insert_id("""INSERT INTO files(cid,name,sha,content,device,linked,skipped)
+        VALUES(?,?,?,?,?,?,?)""",(c['id'],name,parsed['sha'],data,device,linked,json.dumps([parsed['skip'],parsed['errors']])))
     db().executemany("INSERT INTO events(fid,data) VALUES(?,?)",[(fid,json.dumps(e)) for e in parsed['events']])
     return fid,len(parsed['events'])
 
@@ -145,8 +152,8 @@ def dossier(cid):
     return c
 
 def seed(extract):
-    cid=db().execute("""INSERT INTO cases(title,subject,incident,zone,officer,reference,sample)
-    VALUES('Harbour Road warehouse theft','Rohan Mehra','2026-12-18',330,'Ananya Rao','FIR 248/2026',1)""").lastrowid
+    cid=insert_id("""INSERT INTO cases(title,subject,incident,zone,officer,reference,sample)
+    VALUES('Harbour Road warehouse theft','Rohan Mehra','2026-12-18',330,'Ananya Rao','FIR 248/2026',1)""")
     c=get('cases',cid)
     log(cid,c['officer'],'Sample case registered',c['title'])
     for n,(body,kind,place,start,end) in enumerate([
@@ -154,7 +161,7 @@ def seed(extract):
         ('I did not make any calls between 9 pm and 10 pm.','No outgoing calls','','21:00','22:00'),
         ('I was at Lakeview Apartments from 7 pm to 8 pm.','At location','Lakeview Apartments','19:00','20:00'),
         ('I stayed at home from 11 pm to midnight.','At location','Lakeview Apartments','23:00','00:00')]):
-        db().execute("INSERT INTO claims(cid,body,kind,place,start,end,ref) VALUES(?,?,?,?,?,?,?)",
+        db().execute("INSERT INTO claims(cid,body,kind,place,start,\"end\",ref) VALUES(?,?,?,?,?,?,?)",
           (cid,body,kind,place,'2026-12-18T'+start+':00',('2026-12-18T' if n<3 else '2026-12-19T')+end+':00',f'Interview A · p. {n+1}'))
     log(cid,c['officer'],'Statements recorded','4 claims from Interview A')
     data={
@@ -197,6 +204,10 @@ def register(app,extract):
     @app.errorhandler(ValueError)
     def bad(err):return jsonify(error=str(err)),400
 
+    if app.config.get("POSTGRES_URL"):
+        from psycopg.errors import UniqueViolation
+        app.register_error_handler(UniqueViolation, lambda err: duplicate(err))
+
     @app.errorhandler(sqlite3.IntegrityError)
     def duplicate(err):return jsonify(error='Duplicate evidence. The entire import was cancelled.'),409
 
@@ -211,8 +222,8 @@ def register(app,extract):
         zone=int(field('zone'))
         if not -720<=zone<=840: raise ValueError('Invalid time zone')
         with db():
-            cid=db().execute("INSERT INTO cases(title,subject,incident,zone,officer,reference) VALUES(?,?,?,?,?,?)",
-              (field('title'),field('subject'),datetime.strptime(field('incident'),'%Y-%m-%d').date().isoformat(),zone,field('officer'),field('reference',False))).lastrowid
+            cid=insert_id("INSERT INTO cases(title,subject,incident,zone,officer,reference) VALUES(?,?,?,?,?,?)",
+              (field('title'),field('subject'),datetime.strptime(field('incident'),'%Y-%m-%d').date().isoformat(),zone,field('officer'),field('reference',False)))
             log(cid,field('officer'),'Case registered',field('title'))
         return dossier(cid),201
 
@@ -300,7 +311,7 @@ def register(app,extract):
                     if start.tzinfo or end.tzinfo or start>=end or kind not in ('At location','Outgoing call','No outgoing calls'):
                         raise ValueError(f'Check claim {i+1}. The end must follow the start.')
                     body=value('body')
-                    db().execute("INSERT INTO claims(cid,body,kind,place,start,end,ref) VALUES(?,?,?,?,?,?,?)",
+                    db().execute("INSERT INTO claims(cid,body,kind,place,start,\"end\",ref) VALUES(?,?,?,?,?,?,?)",
                         (cid,body,kind,value('place') if kind=='At location' else '',start.isoformat(),end.isoformat(),field('ref',False)))
                     log(cid,actor,'Statement confirmed',body)
             elif action=='claim':
@@ -309,7 +320,7 @@ def register(app,extract):
                 if start.tzinfo or end.tzinfo or start>=end or kind not in ('At location','Outgoing call','No outgoing calls'):
                     raise ValueError('Select a valid claim and an end after the start.')
                 body=field('body')
-                db().execute("INSERT INTO claims(cid,body,kind,place,start,end,ref) VALUES(?,?,?,?,?,?,?)",
+                db().execute("INSERT INTO claims(cid,body,kind,place,start,\"end\",ref) VALUES(?,?,?,?,?,?,?)",
                    (cid,body,kind,field('place',kind=='At location'),start.isoformat(),end.isoformat(),field('ref',False)))
                 log(cid,actor,'Statement recorded',body)
             elif action=='transcribe':
@@ -329,7 +340,7 @@ def register(app,extract):
                 results=[]
                 for f in db().execute('SELECT id,name,content,sha FROM files WHERE '+scope,args):
                     digest=hashlib.sha256(f['content']).hexdigest()
-                    db().execute('INSERT OR REPLACE INTO checks VALUES(?,?,?)',(f['id'],now(),digest))
+                    db().execute('INSERT INTO checks VALUES(?,?,?) ON CONFLICT(fid) DO UPDATE SET checked=excluded.checked,actual=excluded.actual',(f['id'],now(),digest))
                     ok=digest==f['sha']
                     results.append(ok)
                     log(cid,actor,'Hash matched' if ok else 'HASH MISMATCH',f"F-{f['id']:02} · {f['name']}")

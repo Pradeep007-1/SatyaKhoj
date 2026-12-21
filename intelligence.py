@@ -1,6 +1,6 @@
 """Offline semantic retrieval and claim triage. Neural outputs never modify assessments."""
 import re
-import sys
+import sys, os
 import language
 import threading
 from datetime import datetime, timedelta
@@ -15,9 +15,14 @@ from tokenizers import Tokenizer
 
 lock = threading.Lock()
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=1 if os.getenv("RENDER") else 3)
 def model(name):
     options = ort.SessionOptions()
+    if os.getenv("RENDER"):
+        from ingest import recognizer
+        recognizer.cache_clear()
+        options.enable_cpu_mem_arena = False
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
     options.log_severity_level = 3

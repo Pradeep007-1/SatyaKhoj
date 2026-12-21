@@ -21,7 +21,7 @@ def issue(name, now):
     db().execute('DELETE FROM sessions WHERE expires<=? OR id=?',(now,g.token))
     db().execute('INSERT INTO sessions VALUES(?,?)',(digest(token),now+LIFETIME))
     reply=jsonify(user=name,expires=now+LIFETIME)
-    reply.set_cookie(COOKIE,token,max_age=LIFETIME,httponly=True,samesite='Strict',path='/')
+    reply.set_cookie(COOKIE,token,max_age=LIFETIME,secure=bool(os.environ.get('DATABASE_URL')),httponly=True,samesite='Strict',path='/')
     return reply
 
 def register_access(app):
@@ -35,11 +35,13 @@ def register_access(app):
         row=db().execute('SELECT username,expires FROM sessions,account WHERE sessions.id=? AND expires>?',
                          (g.token,time.time())).fetchone()
         if row:
-            g.user,g.expires=row
+            g.user,g.expires=row['username'],row['expires']
         elif not db().execute("SELECT 1 FROM account").fetchone():
+            if app.config.get("POSTGRES_URL"):
+                return jsonify(error="Workspace unavailable."),503
             row=db().execute("SELECT name FROM profile WHERE id=1").fetchone()
             name=os.environ.get("USERNAME","").strip()
-            g.user=row[0] if row else (name.title() if name.isupper() else name) or "Investigator"
+            g.user=row['name'] if row else (name.title() if name.isupper() else name) or "Investigator"
         if not g.user and request.endpoint not in ('index','session_status','account_setup','sign_in','sign_out'):
             return jsonify(error='Please sign in.'),401
 
@@ -52,7 +54,7 @@ def register_access(app):
             db().execute("BEGIN IMMEDIATE")
             if db().execute("SELECT 1 FROM account").fetchone():
                 return jsonify(error="This workspace uses a sign-in account."),409
-            db().execute("INSERT OR REPLACE INTO profile VALUES(1,?)",(name,))
+            db().execute("INSERT INTO profile VALUES(1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",(name,))
         return jsonify(user=name,expires=0)
 
     @app.get('/auth/session')
@@ -112,5 +114,5 @@ def register_access(app):
         with db():
             db().execute('DELETE FROM sessions WHERE id=?',(g.token,))
         reply=jsonify(user=None)
-        reply.delete_cookie(COOKIE,path='/',httponly=True,samesite='Strict')
+        reply.delete_cookie(COOKIE,path='/',secure=bool(os.environ.get('DATABASE_URL')),httponly=True,samesite='Strict')
         return reply

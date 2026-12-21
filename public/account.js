@@ -69,7 +69,7 @@ if(signInForm){
   if(data.user)return returnToLogin()
   const setup=data.setup
   form.querySelector('h1').textContent=setup?'Create your account':'Sign in'
-  document.getElementById('intro').textContent=setup?'Choose a password with at least 12 characters for this computer.':'Use your local SatyaKhoj account.'
+  document.getElementById('intro').textContent=setup?'Choose a password with at least 12 characters for this computer.':'Enter your SatyaKhoj credentials.'
   if(setup){
    document.getElementById('confirmation').hidden=false
    form.elements.confirm.required=true

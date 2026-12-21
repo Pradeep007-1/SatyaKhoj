@@ -48,3 +48,14 @@ npm.cmd install --no-save --no-audit --no-fund playwright-core@1.66.1
 ## Credits
 
 See [AI.md](AI.md) for model sources and evaluation limits and [MAP.md](MAP.md) for GeoNames, DataMeet and map attribution. The public directory includes licenses for Leaflet, Lucide, Inter and IBM Plex Mono. Development included AI-assisted coding and testing.
+
+## Render deployment
+
+Use Python 3, the same region as your Render Postgres database and an empty root directory.
+Set DATABASE_URL to the private database URL and SATYAKHOJ_PASSWORD to a unique password of 12–256 characters in Render. Keep both out of Git.
+Build with **pip install -r requirements-render.txt && python prepare_assets.py**.
+Start with **gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --timeout 180**.
+
+Sign in as **Investigator**. The password initializes the account only once. Change it in the app after setup. Everyone using this login shares a workspace. Use fictional records only. The free instance may run out of memory on larger uploads or model inference. Local SQLite data stays on your computer.
+
+For PostgreSQL tests, install requirements-render.txt and set TEST_POSTGRES_URL to a disposable PostgreSQL database on 127.0.0.1 with schema creation privileges. Run **python -m tests.postgres_check**.

@@ -1,5 +1,5 @@
 """Local evidence parsing. Keep clock values, references and inferred places separate."""
-import csv, io, json, hashlib, math, re, warnings, threading
+import os, csv, io, json, hashlib, math, re, warnings, threading
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from functools import lru_cache
@@ -64,6 +64,10 @@ def recognizer():
     import onnxruntime as ort
     from tokenizers import Tokenizer
     opts=ort.SessionOptions()
+    if os.getenv("RENDER"):
+        intelligence.model.cache_clear()
+        opts.enable_cpu_mem_arena = False
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     opts.intra_op_num_threads=2
     tok=Tokenizer.from_file(str(ROOT/'ner.json'))
     tok.enable_truncation(max_length=128)
