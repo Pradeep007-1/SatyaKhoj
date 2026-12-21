@@ -22,8 +22,10 @@ def local():
     if host:
         if request.host != host:
             abort(403)
-    elif request.host not in ("127.0.0.1:8791", "localhost:8791","127.0.0.1:8792","localhost:8792"):
-        abort(403)
+    else:
+        ports = (app.config["LOCAL_PORT"],) if "LOCAL_PORT" in app.config else (8791, 8792)
+        if request.host not in {f"{name}:{port}" for name in ("127.0.0.1", "localhost") for port in ports}:
+            abort(403)
     if request.method == "POST" and request.headers.get("X-SatyaKhoj") != "1":
         abort(403)
 

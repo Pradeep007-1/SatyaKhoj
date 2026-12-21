@@ -6,7 +6,7 @@ SatyaKhoj helps a reviewer compare statements with digital records. It builds a 
 
 1. Install 64-bit Python 3.13 with Python on PATH. Extract the project to a writable folder.
 2. Double-click **Start-SatyaKhoj.cmd**. The first run requires internet access for Python dependencies and about 300 MB of model files. The launcher verifies the files against SHA-256 hashes in [models/assets.json](models/assets.json).
-3. Open [SatyaKhoj](http://127.0.0.1:8792/) if the browser does not open automatically. Keep the terminal open. Press Ctrl+C to stop the server before starting another copy.
+3. Open the address printed in the terminal. The launcher uses port 8792 by default and switches to a free port if another workspace is running. Keep the terminal open and press Ctrl+C to stop.
 
 After setup the same launcher works offline. The local map is available without internet. Online map tiles require a connection and may reveal the area viewed to the tile provider.
 
