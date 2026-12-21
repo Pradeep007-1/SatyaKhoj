@@ -1,0 +1,9 @@
+tesserocr==2.13.0
+Flask>=3.1,<4
+python-dateutil>=2.9,<3
+Pillow>=11,<14
+scikit-learn>=1.5,<2
+onnxruntime>=1.20,<2
+tokenizers==0.22.2
+numpy>=1.26
+scipy>=1.11

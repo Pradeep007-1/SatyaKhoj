@@ -1,0 +1,410 @@
+const field = (title, name, value = "", type = "text", extra = "required") =>
+  `<label>${title}<input type="${type}" name="${name}" value="${h(value)}" ${extra}></label>`;
+const area = (title, name) =>
+  `<label>${title}<textarea name="${name}" rows="3" required maxlength="2000"></textarea></label>`;
+const select = (title, name, values, v) =>
+  `<label>${title}<select name="${name}" required>${opt(values, v)}</select></label>`;
+function show(
+  title,
+  content,
+  action = "",
+  save = "Save",
+  id = "",
+  dest = view,
+) {
+  modal.innerHTML = `<form><div class="bar"><h2>${title}</h2>${flex}${btn("close", "", "x", "flat", "Close")}</div><div class="inside">${content}<div class="error" role="alert"></div></div>${action ? "<footer>" + btn("close", "Cancel") + '<button class="primary" type="submit">' + save + "</button></footer>" : ""}</form>`;
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+  $("dialog form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!action || busy) return;
+    if (action === "batch") return saveClaims(ev.target);
+    const body = new FormData(ev.target);
+    if (id) body.set("id", id);
+    await mutate(action, body, dest);
+  };
+}
+async function mutate(action, body, dest) {
+  if (busy) return;
+  busy = true;
+  body.set("revision", c.revision);
+  const b = $("dialog [type=submit]");
+  if (b) b.disabled = true;
+  try {
+    c = await api(action === "new" ? "" : "/" + c.id + "/" + action, body);
+    localStorage.satyaKhojCase = c.id;
+    cases = await api("");
+    selected = null;
+    go(dest);
+    toast(
+      action === "verifyAll"
+        ? c.audit[0].detail
+        : action === "verify"
+          ? c.audit[0].action
+          : action === "import"
+            ? "Evidence added. Timeline updated."
+            : "Saved.",
+    );
+  } catch (err) {
+    if (modal.open) $(".error").textContent = err.message;
+    else toast(err.message);
+  } finally {
+    busy = false;
+    if (b) b.disabled = false;
+  }
+}
+function caseForm(edit) {
+  let x = edit ? c : {};
+  show(
+    edit ? "Edit case" : "Register a case",
+    field("Case title", "title", x.title) +
+      field("Reference or FIR number", "reference", x.reference, "text", "") +
+      field("Case officer", "officer", x.officer || signedIn) +
+      (edit
+        ? ""
+        : field("Subject", "subject") +
+          field(
+            "Incident date",
+            "incident",
+            new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10),
+            "date",
+          ) +
+          '<input type="hidden" name="zone" value="330">'),
+    edit ? "edit" : "new",
+    edit ? "Save changes" : "Create case",
+    "",
+    "overview",
+  );
+}
+function attribution(f = {}) {
+  return (
+    field(
+      "Device (optional)",
+      "device",
+      f.device,
+      "text",
+      f.id ? "required" : "",
+    ) +
+    select(
+      "Subject link",
+      "linked",
+      { 0: "Unverified · context only", 1: "Linked to " + c.subject },
+      f.linked ?? 0,
+    )
+  );
+}
+function uploader() {
+  show(
+    "Import evidence",
+    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CSV, Google Timeline JSON, TXT, EML or JPEG · 12 MB</small><input type="file" name="files" multiple required accept=".csv,.json,.txt,.jpg,.jpeg,.eml"></label>
+ ${btn("scan","Read screenshot or receipt","scan-line","wide")}
+ ${attribution()}<p>Link verified devices only. Default time zone: ${timezone(c.zone)}.</p>
+ <details><summary>Formats and sample rows</summary><pre>timestamp,type,location,detail
+${c.incident} 20:01,GPS,Home,Fix
+${c.incident} 20:31,Outgoing call,,42 s</pre>For maps, include latitude and longitude. Google Timeline visits, paths and location records are supported. Use ISO dates or DD/MM/YYYY.</details>`,
+    "import",
+    "Register evidence",
+    "",
+    "vault",
+  );
+  const d = $(".drop");
+  d.ondragover = (e) => e.preventDefault();
+  d.ondrop = (e) => {
+    e.preventDefault();
+    d.querySelector("input").files = e.dataTransfer.files;
+  };
+}
+function inspectEvent(e) {
+  const f = file(e.fid);
+  show(
+    "Source inspection",
+    `<div class="row">${badge(result(e, claimFilter))}${flex}<code>E-${pad(e.id)}</code></div><h3>${h(e.detail)}</h3>
+ <p>${h(e.location || e.type)} · ${h(f.device)} · ${e.linked ? "Linked" : "Unlinked"}</p>
+ ${e.ocr ? '<p>Reviewed transcription' + (e.amount ? ' · Amount ' + h(e.amount) : '') + '</p>' : ''}
+ ${(e.mapPlace||e.lat!=null)&&!e.failed?btn("mapFile:"+e.id,"View map","map","text"):""}${sourceFacts(e)}<small>Recorded · ${h(e.original)}<br>Corrected · ${stamp(e.stamp)} ${timezone(c.zone)} (${f.correction} s)</small>
+ ${leadNotes(e)}<hr><div class="cap">Original record</div>${btn("file:" + f.id, h(f.name + " · " + e.ref), "file-text", "text")}${e.ocr ? '<h3>Unedited OCR</h3>' : ''}<pre>${h(e.raw)}</pre>
+ ${claims()
+   .map(
+     (a) =>
+       `<div class="compare"><div class="row">${badge(e.results[a.id])}${flex}${btn("detail:" + a.id, ref(a) + " · Review", "arrow-up-right", "text")}</div><p>${h(a.body)}</p><small>${h(reason(e, a))}</small></div>`,
+   )
+   .join("")}`,
+  );
+}
+function reason(e, a) {
+  const r = e.results[a.id];
+  if (e.failed) return "File hash mismatch. Excluded from assessment.";
+  if (e.inconsistent)
+    return "The coordinates are far from the recorded place. Check the source.";
+  if (r === "outside") return "Outside " + period(a) + ".";
+  if (r === "unlinked") return "No confirmed link to this subject.";
+  if (e.distances?.[a.id] != null)
+    return (
+      e.distances[a.id] +
+      " km from the centre of " +
+      a.place +
+      ". " +
+      (r === "conflict"
+        ? "Beyond the 50 km review threshold."
+        : "Proximity alone cannot confirm a visit.")
+    );
+  if (e.mentioned) return "A place mentioned in text is not a GPS fix.";
+  if (r === "context") return "This record cannot verify the claim.";
+  return a.kind === "At location"
+    ? e.location +
+        (r === "support" ? " matches " : " differs from ") +
+        a.place +
+        ". Check device possession and alternate names."
+    : "Outgoing call inside the claim window. Confirm who used the device.";
+}
+function inspectClaim(a) {
+  show(
+    "Statement " + ref(a),
+    `<div class="row">${a.archived ? badge("archived") : badge(a.status)}${flex}${c.archived ? "" : btn("toggleClaim:" + a.id, a.archived ? "Restore" : "Archive", "archive", "text")}</div><h3>“${h(a.body)}”</h3><small>${period(a)} · ${h(a.place || a.kind)} · ${h(a.ref)}</small>
+ ${a.archived ? "" : evidenceList(a)}${a.review ? "<p>" + h(a.review.reviewer + " · " + a.review.decision + (a.review.note ? " — " + a.review.note : "")) + "</p>" : ""}
+ ${c.archived || a.archived ? "" : "<hr><h2>Review case</h2>" + select("Decision", "decision", { Reviewed: "Reviewed", "Follow up": "Follow up", Disputed: "Disputed" }) + '<details><summary>Add note</summary><textarea name="note" aria-label="Note" rows="2" maxlength="2000"></textarea></details>'}`,
+    c.archived || a.archived ? "" : "review",
+    "Save review",
+    a.id,
+    "reviews",
+  );
+}
+function search() {
+  show(
+    "Search this case",
+    '<input type="search" id="find" placeholder="Search by keyword or meaning" autofocus><div id="matches"></div><div id="related"></div>',
+  );
+  const arr = [
+    ...c.claims.map((a) => ["detail:" + a.id, a.body, "quote"]),
+    ...c.files.map((f) => ["file:" + f.id, f.name, "files"]),
+    ...c.events.map((e) => [
+      "event:" + e.id,
+      time(e.stamp) + " · " + e.detail + " " + e.location,
+      kindIcon(e),
+    ]),
+  ];
+  $("#find").oninput = () => {
+    relatedSearch($("#find"));
+    $("#matches").innerHTML =
+      arr
+        .filter((t) =>
+          t[1].toLowerCase().includes($("#find").value.toLowerCase()),
+        )
+        .slice(0, 40)
+        .map(([act, t, i]) => btn(act, h(t), i, "match"))
+        .join("") || "<p>No matches</p>";
+  };
+  $("#find").oninput();
+}
+document.addEventListener("input", (ev) => {
+  const id = ev.target.id,
+    v = ev.target.value;
+  if (!["term", "claimFilter", "day", "label", "source"].includes(id)) return;
+  if (id === "term") q = v;
+  if (id === "day") day = v;
+  if (id === "claimFilter") claimFilter = v;
+  if (id === "source") source = v;
+  if (id === "label") label = v;
+  pageNo = 0;
+  filterRows();
+});
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    if (!modal.open) search();
+  }
+  if (ev.key === "Escape") document.body.classList.remove("mobileNav");
+});
+document.addEventListener("click", async (ev) => {
+  const target = ev.target.closest("[data-do]");
+  if (!target || busy) return;
+  const [act, v] = target.dataset.do.split(":"),
+    id = +v,
+    f = file(id);
+  try {
+    switch (act) {
+      case "signout":await signOut();break;
+      case "account":accountDialog();break;
+      case "menu":
+        document.body.classList.toggle(
+          innerWidth <= 900 ? "mobileNav" : "hideNav",
+        );
+        break;
+      case "go":
+        go(v);
+        break;
+      case "switch":
+        show(
+          "Switch case",
+          cases
+            .map((x) =>
+              btn(
+                "open:" + x.id,
+                h(
+                  code(x) + " · " + x.title + (x.archived ? " · Archived" : ""),
+                ),
+                "folder-open",
+                "match",
+              ),
+            )
+            .join("") +
+            '<hr><div class="row wrap">' +
+            btn("new", "New case", "plus", "primary") +
+            btn("go:register", "All cases") +
+            (c.archived ? "" : btn("edit", "Edit current", "pen-line")) +
+            btn("archive", c.archived ? "Restore" : "Archive", "archive") +
+            "</div>",
+        );
+        break;
+      case "open":
+        await load(id);
+        break;
+      case "search":
+        search();
+        break;
+      case "page":
+        pageNo += id;
+        filterRows();
+        break;
+      case "select":
+        selected = id;
+        draw();
+        break;
+      case "mapFile":
+        viewport = null;
+        selected = eventAt(id)?.id;
+        go("overview", String(eventAt(id).fid));
+        break;
+      case "zoom":
+        zoom = Math.min(2, Math.max(1, zoom + id * 0.25));
+        draw();
+        break;
+      case "step":
+        step(id);
+        break;
+      case "close":
+        modal.close();
+        break;
+      case "new":
+        caseForm(false);
+        break;
+      case "edit":
+        caseForm(true);
+        break;
+      case "claim":
+        autoForm();
+        break;
+      case "scan": scanImage();break;
+      case "upload":
+        uploader();
+        break;
+      case "suggest":
+        await runExtraction();
+        break;
+      case "file":
+        inspectFile(f);
+        break;
+      case "detail":
+        inspectClaim(claim(id));
+        break;
+      case "event":
+        inspectEvent(eventAt(id));
+        break;
+      case "verifyAll":
+        checkFiles();
+        break;
+      case "verify": {
+        let b = new FormData();
+        b.set("id", id);
+        await mutate(act, b, "audit");
+        break;
+      }
+      case "clock":
+        show(
+          "Clock correction",
+          "<p>" +
+            h(f.name) +
+            "</p>" +
+            field(
+              "Total seconds to add",
+              "correction",
+              f.correction,
+              "number",
+              'required min="-86400" max="86400"',
+            ) +
+            "<small>Two minutes fast? Enter −120. Original times stay on file. Changes reset reviews.</small>" +
+            '<div id="impact"></div>' +
+            area("Reference used for correction", "reason"),
+          act,
+          "Apply correction",
+          id,
+          "vault",
+        );
+        previewClock(f);
+        break;
+      case "attribute":
+        show(
+          "Attribution",
+          attribution(f) + area("Basis for this change", "reason"),
+          act,
+          "Update link",
+          id,
+          "vault",
+        );
+        break;
+      case "archive":
+      case "toggleClaim":
+      case "toggleFile": {
+        let x = act === "archive" ? c : act === "toggleFile" ? f : claim(id),
+          verb = x.archived ? "Restore" : "Archive";
+        show(
+          verb + " record",
+          "<p>" +
+            h(x.name || x.title || x.body) +
+            "</p><p>You can restore archived items. Evidence changes reset reviews.</p>",
+          act,
+          verb,
+          id || "",
+          act === "archive"
+            ? "register"
+            : act === "toggleFile"
+              ? "vault"
+              : "claims",
+        );
+        break;
+      }
+      case "export":
+      case "json": {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(
+          new Blob([JSON.stringify(act === "json" ? c.audit : c, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        link.download =
+          code(c) + (act === "json" ? "-history.json" : "-case.json");
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+        break;
+      }
+      case "print":
+        await reportAnalysis();
+        if (view !== "report") break;
+        $("#print").innerHTML = reportText();
+        window.print();
+        break;
+      case "help":
+        show(
+          "Help",
+          "<h3>Start a case</h3><p>Open Case register → New case. Add statements and evidence, then check the timeline.</p><h3>Check a finding</h3><p>Select an event to see its source. Open the statement to record your decision.</p><p>Text matches are automated suggestions. Verify the speaker and context.</p><p>Use fictional data only. Files on disk are not encrypted.</p>" +
+            rules(),
+        );
+        break;
+    }
+  } catch (error) {
+    toast(error.message);
+  }
+});
+startWorkspace().catch(
+  (e) => (main.textContent = "Unable to load cases. " + e.message),
+);

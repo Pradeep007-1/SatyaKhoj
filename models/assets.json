@@ -1,0 +1,46 @@
+{
+  "minilm.onnx": [
+    "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx",
+    "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"
+  ],
+  "tokenizer.json": [
+    "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json",
+    "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+  ],
+  "multi.onnx": [
+    "https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/main/onnx/model_quantized.onnx",
+    "66fc00f5f29afcaff34092e1bdd20008ca3918265a82fb9695a551e510cc4ebc"
+  ],
+  "multi.json": [
+    "https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/main/tokenizer.json",
+    "b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441"
+  ],
+  "ner.onnx": [
+    "https://huggingface.co/Xenova/bert-base-NER/resolve/main/onnx/model_quantized.onnx",
+    "caaee70a5518ec7f9e46e5308fcc9263a8c227703a9ce46cf61c69a552349648"
+  ],
+  "ner.json": [
+    "https://huggingface.co/Xenova/bert-base-NER/resolve/main/tokenizer.json",
+    "343989712a36cd8b253efeaf8baf6a08b9d2583f78e395e83832e8ee9f8d8ee1"
+  ],
+  "nli.onnx": [
+    "https://huggingface.co/Xenova/mobilebert-uncased-mnli/resolve/main/onnx/model_quantized.onnx",
+    "1dc36bc1f41b1d1da9e8f28f69f8dc6fa316410b2cde057756ddfb7083a48021"
+  ],
+  "nli.json": [
+    "https://huggingface.co/Xenova/mobilebert-uncased-mnli/resolve/main/tokenizer.json",
+    "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+  ],
+  "eng.traineddata": [
+    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata",
+    "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+  ],
+  "hin.traineddata": [
+    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/hin.traineddata",
+    "4c73ffc59d497c186b19d1e90f5d721d678ea6b2e277b719bee4e2af12271825"
+  ],
+  "places.db": [
+    "places.db.gz",
+    "59c133342b09952bb41d6aba26b5710df262ed4568a84c0681b0a6b726fbf559"
+  ]
+}

@@ -1,0 +1,29 @@
+# Offline text analysis
+
+For a live demo, create a fictional case for Rohan Mehra dated 18 December 2026. In Statements load demo/interview.txt, check both extracted claims and confirm them. Import demo/conversation.txt in Evidence vault as a linked handset. Open Text matches on the overview or Contradictions page. Follow a lead to the source. Compare plans, other speakers and first-person assertions. Text leads are never treated as proof of a device event. Add demo/phone.csv for an independent structured comparison.
+
+A compact MiniLM model ranks related records and compares sentences with example claim types. English, Hindi and Roman Hindi cues identify supported locations, outgoing calls, negatives, dates and time ranges. The message pipeline checks authorship, intent, explicit outgoing call wording and city names. MobileBERT assesses some remaining non-city location statements. Wording, quotation, authorship, and timing can be misclassified. Always review the original. Incoming calls, attendance, payments and arbitrary activities cannot be confirmed from free text by this tool. No cloud API is called. Do not use real case data in this prototype.
+
+Ctrl+K offers exact search plus semantic results on the first 1,000 active events. Text matches checks up to 30 claims and all linked text records within each claim window. All potential mismatches are displayed, with agreement and context leads added to fill three slots when available. It reads message text, email subjects, receipt descriptions and generic Record descriptions. Long passages are truncated for model inference. This is triage and cannot guarantee exhaustive detection.
+
+Models stored in models/
+- https://huggingface.co/Xenova/bert-base-NER (people, places and organisations)
+- https://huggingface.co/Xenova/all-MiniLM-L6-v2 (onnx/model_quantized.onnx as minilm.onnx, tokenizer.json)
+- https://huggingface.co/Xenova/mobilebert-uncased-mnli (onnx/model_quantized.onnx as nli.onnx, tokenizer.json as nli.json)
+
+
+## Case assistant and graph
+
+Open Case assistant and try “Where was the device between 8 PM and 10 PM?” or “Show potential conflicts”. The assistant uses structured queries plus multilingual semantic retrieval for other questions. It returns records with citations, not free-form conclusions. Use one date (YYYY-MM-DD or DD/MM/YYYY) and explicit AM/PM on each time. Check the applied filters and original text. Unsupported qualifiers can be missed. Location results require linked device records. Text matches do not change structured assessments.
+
+Open Evidence graph. Select a node, then Explore connections to follow the next link. The records below each link open the sources. Shared names and text mentions are leads, not verified identities.
+
+## OCR
+
+Add evidence → Read screenshot or receipt. Choose one PNG or JPEG. Review the transcription, place and date/time, then confirm. Enter missing timestamps manually. Each confirmed scan is one contextual record, not a reconstructed chat. The original bytes and unedited OCR are retained. Use the ordinary JPEG import for camera EXIF metadata.
+
+## Dependencies and tests
+
+Multilingual ranking uses Xenova/paraphrase-multilingual-MiniLM-L12-v2 from Hugging Face (quantized ONNX, tokenizer.json) with explicit language rules. OCR uses tesserocr 2.13.0 and tesseract-ocr/tessdata_fast eng and hin. The supported vocabulary and city aliases are incomplete.
+
+For the synthetic follow-up run, use python -m tests.evaluate_multilingual in the project environment. On 120 synthetic messages the system caught 20 of 24 labelled conflicts, missed four and produced zero false flags. This is a small test set. Results on real chats may differ.

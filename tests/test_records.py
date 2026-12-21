@@ -1,0 +1,110 @@
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from server import app, extract
+from records import db, seed, SCHEMA
+
+class CaseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        original = app.config["DATABASE"]
+        self.addCleanup(app.config.update, DATABASE=original)
+        app.config.update(DATABASE=str(Path(temp.name)/'test.sqlite3'))
+        with app.app_context(), db():
+            db().executescript(SCHEMA)
+            seed(extract)
+        self.client = app.test_client()
+        self.base = 'http://127.0.0.1:8792'
+        self.client.post('/auth/setup',base_url=self.base,headers={'X-SatyaKhoj':'1'},data={'username':'Test officer','password':'Test-only-passphrase'})
+        self.case = self.read()
+
+    def read(self):
+        return self.client.get('/api/cases/1',base_url=self.base).get_json()
+
+    def post(self, action, **data):
+        data.setdefault('revision', str(self.case['revision']))
+        r=self.client.post('/api/cases/1/'+action,base_url=self.base,data=data,headers={'X-SatyaKhoj':'1'})
+        if r.status_code == 200:
+            self.case = r.json
+        return r
+
+    def test_demo(self):
+        self.assertEqual([a['status'] for a in self.case['claims']],['conflict','conflict','support','unknown'])
+        self.assertEqual(self.case['events'][0]['stamp'],'2026-12-18T19:05:03')
+        self.assertTrue(any(e['results']['1']=='unlinked' for e in self.case['events']))
+
+    def test_stale_and_archive(self):
+        old = self.case['revision']
+        self.assertEqual(self.post('archive').status_code,200)
+        self.assertEqual(self.post('archive',revision=old).status_code,409)
+        self.assertEqual(self.post('toggleClaim',id=1).status_code,400)
+        self.assertEqual(self.post('archive').status_code,200)
+
+    def test_rollback(self):
+        data=b'timestamp,type,location\n2026-12-18 20:00,GPS,Home'
+        r=self.post('import',files=[(io.BytesIO(data),'first.csv'),(io.BytesIO(data),'second.csv')],linked='1',device='test')
+        self.assertEqual(r.status_code,409)
+        self.assertEqual(self.read(),self.case)
+
+    def test_revision_and_original(self):
+        self.post('review',id=2,reviewer='Test',note='Check phone',decision='Follow up')
+        self.assertEqual(self.read()['claims'][1]['review']['decision'],'Follow up')
+        self.post('clock',id=3,correction=-900,reason='verified ref')
+        self.assertEqual(self.read()['claims'][1]['status'],'unknown')
+        self.assertIsNone(self.case['claims'][1]['review'])
+        self.assertEqual(self.case['reviews'][0]['valid'],0)
+        f=self.client.get('/api/cases/1/original/3',base_url=self.base)
+        self.assertIn(b'21:14:07',f.data)
+        self.post('verify',id=3)
+        self.assertEqual(self.case['audit'][0]['action'],'Hash matched')
+
+    def test_boundaries(self):
+        self.post('claim',body='No calls',kind='No outgoing calls',start='2026-12-18T20:00',end='2026-12-18T21:14:07')
+        self.assertEqual(self.case['claims'][-1]['status'],'unknown')
+        self.post('claim',body='No calls',kind='No outgoing calls',start='2026-12-18T21:14:07',end='2026-12-19T01:00')
+        self.assertEqual(self.case['claims'][-1]['status'],'conflict')
+
+    def test_linking(self):
+        self.post('attribute',id=1,device='Phone',linked='0',reason='Unknown ownership')
+        self.assertEqual(self.case['claims'][0]['conflicts'],0)
+        self.post('toggleFile',id=1)
+        self.assertFalse(any(e['fid']==1 for e in self.case['events']))
+
+    def test_live_packet(self):
+        body=Path('demo/statement.txt').read_text()
+        suggestion=self.client.post('/suggest',base_url=self.base,headers={'X-SatyaKhoj':'1'},data={'text':body}).json
+        self.assertEqual(suggestion,dict(start='20:00',end='22:00',place='Home',kind='At location',date='2026-12-18'))
+        self.post('claim',body=body,kind='At location',place='Home',start='2026-12-18T20:00',end='2026-12-18T22:00')
+        for name in ('phone','router'):
+            with open('demo/'+name+'.csv','rb') as f:
+                self.post('import',files=(f,name+'.csv'),linked='1',device=name)
+        a=self.case['claims'][-1]
+        self.assertEqual(a['status'],'conflict')
+        phone=self.case['files'][-2]
+        for f in self.case['files'][:5]:
+            self.post('toggleFile',id=f['id'])
+        self.assertEqual(self.case['claims'][-1]['conflicts'],1)
+        self.post('clock',id=phone['id'],correction=-120,reason='Calibration')
+        self.assertEqual(self.case['claims'][-1]['status'],'support')
+
+    def test_integrity_batch(self):
+        self.assertEqual(self.post('verifyAll').status_code,200)
+        self.assertTrue(all(f['verified'] for f in self.case['files']))
+        with app.app_context(),db():
+            db().execute("UPDATE files SET content=? WHERE id=1",(b'test mismatch',))
+        self.post('verifyAll')
+        self.assertFalse(self.case['files'][0]['verified'])
+        self.assertEqual(self.case['claims'][0]['conflicts'],0)
+        self.assertEqual(self.case['audit'][0]['detail'],'4 of 5 files matched')
+
+    def test_location_label_guard(self):
+        data=b'timestamp,type,location,latitude,longitude\n2026-12-18 20:15,GPS,Delhi,18.51,73.85'
+        self.post('import',files=(io.BytesIO(data),'gps.csv'),linked='1',device='Test')
+        e=next(x for x in self.case['events'] if x['fid']==6)
+        self.assertTrue(e['inconsistent'])
+        self.assertEqual(e['results']['1'],'context')
+
+if __name__=='__main__':
+    unittest.main()

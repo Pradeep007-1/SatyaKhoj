@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SatyaKhoj · Sign in</title><link rel="icon" href="/public/mark.svg"><link rel="stylesheet" href="/public/theme.css">
+</head>
+<body class="authPage"><section class="authBox">
+<div class="brand"><img src="/public/mark.svg" alt="" width="36" height="36">SatyaKhoj</div>
+<form id="login" method="post">
+<h1>Sign in</h1><p id="intro">Opening workspace…</p>
+<label>Username<input name="username" autocomplete="username" required maxlength="60" autofocus></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+<label hidden id="confirmation">Confirm password<input name="confirm" type="password" autocomplete="new-password" maxlength="256"></label>
+<div role="alert" class="error"></div>
+<button class="primary" type="submit" disabled>Sign in</button>
+</form></section><script src="/public/account.js"></script></body></html>

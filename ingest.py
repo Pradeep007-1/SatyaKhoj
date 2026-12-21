@@ -1,0 +1,241 @@
+"""Local evidence parsing. Keep clock values, references and inferred places separate."""
+import csv, io, json, hashlib, math, re, warnings, threading
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from functools import lru_cache
+from email import policy
+from email.parser import BytesParser
+from dateutil.parser import parse, UnknownTimezoneWarning
+from PIL import Image
+from scipy.spatial import cKDTree
+import numpy as np
+
+ROOT=Path(__file__).resolve().parent/'models'
+towns=json.loads((ROOT/'towns.json').read_text())
+def xyz(lat,lon):
+    a,b=map(math.radians,(lat,lon))
+    return math.cos(a)*math.cos(b), math.cos(a)*math.sin(b), math.sin(a)
+tree=cKDTree([xyz(r[1],r[2]) for r in towns])
+index={}
+for name,lat,lon,pop in towns:
+    index.setdefault(name.casefold(),[]).append((lat,lon,pop))
+aliases={'kanyakumari':'kanniyakumari','mangalore':'mangaluru','hubli':'hubballi','baroda':'vadodara','vizag':'visakhapatnam','bombay':'mumbai','bangalore':'bengaluru','gurgaon':'gurugram','calcutta':'kolkata','madras':'chennai','sri vijaya puram':'port blair','panaji':'panjim','pondicherry':'puducherry','mysore':'mysuru','allahabad':'prayagraj','trivandrum':'thiruvananthapuram','cochin':'kochi'}
+def city(name):
+    key=name.strip().casefold()
+    matches=index.get(aliases.get(key,key),[])
+    return matches[0] if len(matches)==1 else None
+
+def distance(a,b):
+    return 12742*math.asin(min(1, math.dist(xyz(*a),xyz(*b))/2))
+
+def enrich(e):
+    lat,lon=e.get('lat'),e.get('lon')
+    try:
+        lat,lon=float(lat),float(lon)
+        if not(-90<=lat<=90 and -180<=lon<=180):raise ValueError()
+        if lat==0 and lon==0:raise ValueError()
+    except (TypeError, ValueError):
+        e['lat']=e['lon']=None
+        return
+    e.update(lat=lat,lon=lon)
+    _,idx=tree.query(xyz(lat,lon))
+    n,x,y,_=towns[int(idx)]
+    km=distance((lat,lon),(x,y))
+    if km<35:
+        e['nearby']=n
+        e['nearKm']=round(km,1)
+    if not e['location']:
+        e['location']=('Near '+n if km<35 else f'{lat:.5f}, {lon:.5f}')
+        e['derived']=True
+
+def assess_coordinates(a,e):
+    target=city(a['place'])
+    if not target:return 'context'
+    km=distance((e['lat'],e['lon']),target[:2])
+    e.setdefault('distances',{})[str(a['id'])]=round(km,1)
+    accuracy=e.get('accuracy')
+    error=(accuracy or 0)/1000
+    if km-error>50:return 'conflict'
+    return 'context'
+
+@lru_cache(maxsize=1)
+def recognizer():
+    import intelligence
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+    opts=ort.SessionOptions()
+    opts.intra_op_num_threads=2
+    tok=Tokenizer.from_file(str(ROOT/'ner.json'))
+    tok.enable_truncation(max_length=128)
+    tok.enable_padding()
+    return tok,ort.InferenceSession(str(ROOT/'ner.onnx'),opts,providers=['CPUExecutionProvider'])
+
+ner_lock=threading.Lock()
+def recognize(items):
+    if not items:return
+    with ner_lock:
+        tok,session=recognizer()
+        for start in range(0,len(items),8):
+            part=items[start:start+8]
+            texts=[t[:600] for e,t in part]
+            tokens=tok.encode_batch(texts)
+            batch={k:np.array([getattr(t,v) for t in tokens],dtype=np.int64)
+                for k,v in [('input_ids','ids'),('attention_mask','attention_mask'),('token_type_ids','type_ids')]}
+            result=session.run(None,batch)[0].argmax(axis=2)
+            for (e,_),text,enc,labels in zip(part,texts,tokens,result):
+                spans=[]
+                for (a,b),k in zip(enc.offsets,labels):
+                    kind={3:'person',4:'person',5:'organization',6:'organization',7:'place',8:'place'}.get(k)
+                    if not kind or b<=a:continue
+                    if spans and spans[-1][0]==kind and a-spans[-1][2]<=1 and (k%2==0 or a==spans[-1][2]):
+                        spans[-1][2]=b
+                    else:spans.append([kind,a,b])
+                entities={}
+                for kind,a,b in spans:
+                    value=text[a:b].strip(' .,;:')
+                    if len(value)>1 and value not in entities.setdefault(kind,[]):entities[kind].append(value)
+                e['entities']=entities
+                if not e['location'] and entities.get('place'):
+                    e['location']=entities['place'][0]
+                    e['mentioned']=True
+
+def parse_time(value,zone):
+    clean=str(value).strip().replace('\u202f',' ').replace('\u200e','')
+    if re.fullmatch(r'\d{10}|\d{13}',clean):
+        return datetime.fromtimestamp(int(clean)/(1000 if len(clean)==13 else 1),zone).replace(tzinfo=None)
+    if not re.search(r'\d{1,4}[-/:.]\d{1,2}[-/:.]\d{1,4}|\d+ [a-zA-Z]+ \d{4}',clean) or not re.search(r'\d:\d\d',clean):raise ValueError()
+    with warnings.catch_warnings():
+        warnings.simplefilter('error',UnknownTimezoneWarning)
+        t=parse(clean,dayfirst=not bool(re.match(r'^\d{4}[-/]',clean)),tzinfos={'IST':19800})
+    return t.astimezone(zone).replace(tzinfo=None) if t.tzinfo else t
+
+def coords(value):
+    if isinstance(value,dict):
+        if 'latitudeE7' in value:return float(value['latitudeE7'])/1e7,float(value['longitudeE7'])/1e7
+        value=value.get('latLng') or value.get('point') or ''
+    match=re.search(r'(-?\d+(?:\.\d+)?)°?\s*,\s*(-?\d+(?:\.\d+)?)',str(value))
+    return (float(match[1]),float(match[2])) if match else (None,None)
+
+def google_rows(obj):
+    if not isinstance(obj,(dict,list)):raise ValueError()
+    path='$'
+    if isinstance(obj,dict):
+        key=next((k for k in ('locations','timelineObjects','semanticSegments','rawSignals','features','records') if isinstance(obj.get(k),list)),None)
+        if not key:raise ValueError()
+        path+='.'+key
+        obj=obj[key]
+    for i,r in enumerate(obj):
+        ref=f'{path}[{i}]'
+        if not isinstance(r,dict):yield {},ref,r;continue
+        try:
+            if 'timelinePath' in r:
+                for j,p in enumerate(r['timelinePath']):
+                    code=f'{ref}.timelinePath[{j}]'
+                    try:
+                        lat,lon=coords(p.get('point'))
+                        t=p.get('time') or p.get('timestamp')
+                        if not t and 'durationMinutesOffsetFromStartTime' in p:
+                            t=(datetime.fromisoformat(r['startTime'])+timedelta(minutes=float(p['durationMinutesOffsetFromStartTime']))).isoformat()
+                        yield dict(timestamp=t,latitude=lat,longitude=lon,type='GPS',detail='Timeline point',source='Google Timeline'),code,p
+                    except (KeyError,ValueError,TypeError,AttributeError):yield {},code,p
+            elif 'placeVisit' in r or 'visit' in r:
+                k='placeVisit' if 'placeVisit' in r else 'visit'
+                v=r[k];loc=v.get('location') or v.get('topCandidate',{}).get('placeLocation',{})
+                lat,lon=coords(loc)
+                dur=v.get('duration',{})
+                yield dict(timestamp=r.get('startTime') or dur.get('startTimestamp') or dur.get('startTimestampMs'),latitude=lat,longitude=lon,location=loc.get('name') if isinstance(loc,dict) else '',type='Location',detail='Visit start',source='Google Timeline'),ref+'.'+k,r
+            elif 'activitySegment' in r or 'activity' in r:
+                a=r.get('activitySegment') or r.get('activity',{})
+                for k in ('start','end'):
+                    point=a.get(k+'Location') or a.get(k)
+                    if not point:
+                        yield {},ref+'.'+k,r
+                        continue
+                    lat,lon=coords(point)
+                    t=r.get(k+'Time') or a.get('duration',{}).get(k+'Timestamp') or a.get('duration',{}).get(k+'TimestampMs')
+                    yield dict(timestamp=t,latitude=lat,longitude=lon,type='GPS',detail='Trip '+k,source='Google Timeline'),ref+('.activitySegment.'+k+'Location' if 'activitySegment' in r else '.activity.'+k),r
+            elif 'position' in r:
+                p=r['position']
+                lat,lon=coords(p.get('LatLng') or p.get('latLng') or p.get('point'))
+                yield dict(timestamp=p.get('timestamp') or r.get('timestamp'),latitude=lat,longitude=lon,type='GPS',source='Google Timeline',accuracy=p.get('accuracyMeters')),ref+'.position',r
+            elif r.get('geometry',{}).get('type')=='Point':
+                lon,lat=r['geometry']['coordinates'][:2]
+                yield dict(r.get('properties',{}),latitude=lat,longitude=lon,type='GPS'),ref,r
+            else:yield r,ref,r
+        except (KeyError,ValueError,TypeError,AttributeError):yield {},ref,r
+
+def extract(name,data,offset):
+    zone=timezone(timedelta(minutes=offset))
+    events,errors,prose=[],[],[]
+    ext=name.lower().split('.')[-1]
+    def add(r,ref,raw):
+        if len(events)>=5000:raise ValueError('Too many rows')
+        try:
+            row={str(k).strip().lower().replace('_',''):v for k,v in r.items()}
+            def first(*keys):
+                return next((row[k] for k in keys if row.get(k) not in ('',None)),None)
+            stamp=first('timestamp','timestampms','datetime','recordedat','starttime','utc') or (str(row.get('date',''))+' '+str(row.get('time',''))).strip()
+            t=parse_time(stamp,zone)
+            loc=str(first('location','place','address','city','placename') or '').strip()
+            lat,lon=first('lat','latitude'),first('lon','lng','longitude')
+            if 'latitudee7' in row:lat,lon=float(row['latitudee7'])/1e7,float(row['longitudee7'])/1e7
+            typ=str(first('type','eventtype','category') or ('GPS' if lat is not None else first('source') or 'Record')).strip()
+            direction=str(first('direction') or '').strip()
+            if typ.casefold() in ('call','calls','phone') and direction:typ=direction.title()+' call'
+            if typ.casefold()=='wifi':typ='Wi-Fi'
+            source=str(first('sender','from','device','source','provider','ssid','platform') or '').strip()
+            detail=str(first('detail','message','description','text','subject') or typ)
+            e=dict(time=t.isoformat(timespec='seconds'),original=str(stamp),location=loc,type=typ,detail=detail,ref=ref,raw=raw,lat=lat,lon=lon,source=source)
+            state=first('state','province','region')
+            if isinstance(state,str) and state.strip():e['state']=state.strip()
+            if first('accuracy','accuracymeters') is not None:
+                accuracy=float(first('accuracy','accuracymeters'))
+                if math.isfinite(accuracy) and accuracy>=0:e['accuracy']=accuracy
+            enrich(e)
+            if typ.lower() in ('gps','location') and (not e['location'] or (lat is not None or lon is not None) and e['lat'] is None):raise ValueError()
+            if typ.lower() in ('email','message','receipt','record') and detail!=typ:
+                prose.append((e,str(row.get('content') or detail)))
+            events.append(e)
+        except (ValueError,TypeError,OverflowError,OSError,KeyError,UnknownTimezoneWarning):errors.append(ref)
+    if ext in ('jpeg','jpg'):
+        with Image.open(io.BytesIO(data)) as im:
+            meta=im.getexif()
+            tags=meta.get_ifd(34665)
+            stamp=tags.get(36867,'')
+            gps=meta.get_ifd(34853)
+            def dms(k):
+                deg,m,s=map(float,gps[k])
+                return (deg+m/60+s/3600)*(-1 if gps[k-1] in ['S','W',b'S',b'W'] else 1)
+            lat,lon=None,None
+            if all(k in gps for k in (1,2,3,4)):lat,lon=dms(2),dms(4)
+            add(dict(timestamp=stamp.replace(':','-',2)+tags.get(36881,''),type='Photo',detail='Photo captured',source=meta.get(272,''),lat=lat,lon=lon),'EXIF 36867',str(stamp))
+    elif ext=='eml':
+        msg=BytesParser(policy=policy.default).parsebytes(data)
+        part=msg.get_body(preferencelist=('plain',))
+        subject=str(msg['Subject'] or 'Email')
+        content=subject+'\n'+(part.get_content()[:500] if part else '')
+        add(dict(timestamp=str(msg['Date']),type='Email',source=str(msg['From'] or ''),detail=subject,content=content),'Date header',str(msg['Date'])+'\n'+content)
+    elif ext in ('csv','json','txt'):
+        text=data.decode('utf-8-sig')
+        lines=text.splitlines()
+        if ext=='csv':
+            reader=csv.DictReader(io.StringIO(text,newline=''),strict=True)
+            if not reader.fieldnames:raise ValueError()
+            last=reader.line_num
+            for row in reader:
+                while last<len(lines) and not lines[last].strip():last+=1
+                add(row,'Line '+str(last+1),'\n'.join(lines[last:reader.line_num]))
+                last=reader.line_num
+        elif ext=='json':
+            for row,ref,original in google_rows(json.loads(text)):
+                add(row,ref,json.dumps(original,ensure_ascii=False)[:4000])
+        else:
+            for i,line in enumerate(lines,1):
+                if not line.strip():continue
+                ref=f'Line {i}'
+                m=re.match(r'^\[?([\d./-]+,?\s+\d+:\d+(?::\d+)?(?:\s?[ap]m)?)(?:\]\s*|\s+-\s+)(.*)',line.replace('\u200e',''),re.I)
+                if not m:errors.append(ref);continue
+                add(dict(timestamp=m[1],type='Message',sender=m[2].split(': ',1)[0] if ': ' in m[2] else '',detail=m[2]),ref,line)
+    if not events:raise ValueError()
+    recognize(prose[:150])
+    return dict(name=name,sha=hashlib.sha256(data).hexdigest(),events=events,skip=len(errors),errors=errors[:20],offset=0)
