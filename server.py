@@ -79,9 +79,9 @@ def upload():
         return jsonify(error="Cannot read file. Check the format, dates and limit of 5,000 events per file."),400
 
 from records import register
-register(app,extract)
 from access import register_access
 register_access(app)
+register(app,extract)
 
 if __name__=="__main__":
     app.run(host="127.0.0.1",port=8792,debug=False)

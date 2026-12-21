@@ -118,12 +118,19 @@ function vault() {
 function filters(extra = "") {
   return `<div class="tools"><label class="query">${icon("search")}<input id="term" type="search" aria-label="Filter rows" value="${h(q)}" placeholder="Search records"></label>${extra}<small id="count"></small></div><div id="rows"></div><div id="pager"></div>`;
 }
+function deletedCases() {
+  const deleted = cases.filter(isDeleted);
+  if (!deleted.length) return "";
+  return `<details class="panel" ${c ? "" : "open"}><summary class="bar">Deleted cases (${deleted.length})</summary>` +
+    table("Case|Subject|",deleted.map(x => tr("",sub(x.title,code(x)),h(x.subject),
+      btn("restoreCase:" + x.id,"Restore","archive-restore")))) + "</details>";
+}
 function register() {
   return [
     "Case register",
     cases.filter((x) => !x.archived).length +
       " active · " +
-      cases.filter((x) => x.archived).length +
+      cases.filter((x) => x.archived === 1).length +
       " archived",
     btn("new", "New case", "plus", "primary"),
     '<section class="panel">' +
@@ -133,7 +140,7 @@ function register() {
       `</section>
 <section class="panel"><div class="bar"><h2>Selected case</h2>${flex}${c.archived ? "" : btn("edit", "Edit case", "pen-line")}${btn("archive", c.archived ? "Restore" : "Archive", "archive")}</div>
 <div class="dossier"><div>${sub(c.title, code(c) + " · " + c.reference)}</div><div>${sub(c.officer, "Case officer")}</div><div>${sub(dt(c.incident), "Incident date")}</div><div>${sub(timezone(c.zone), "Fixed offset")}</div></div>
-<div class="bar">${badge(c.archived ? "archived" : "open")}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>`,
+<div class="bar">${badge(c.archived ? "archived" : "open")}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>` + deletedCases(),
   ];
 }
 function timeline() {
@@ -203,7 +210,7 @@ function filterRows() {
   } else if (view === "register") {
     list = cases.filter(
       (x) =>
-        (!label || !!x.archived === (label === "archived")) &&
+        !isDeleted(x) && (!label || !!x.archived === (label === "archived")) &&
         match([code(x), x.title, x.reference, x.officer, x.subject]),
     );
     cols = "Case|Subject|Officer|Statements|Files|Status|";

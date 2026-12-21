@@ -132,23 +132,22 @@ async function api(path, body) {
     );
   return data;
 }
+const isDeleted = x => x.archived === 2;
 async function load(id) {
   cases = await api("");
-  c = await api(
-    "/" +
-      (cases.find((x) => x.id == id)?.id ||
-        cases.find((x) => !x.archived)?.id ||
-        cases[0].id),
-  );
-  localStorage.satyaKhojCase = c.id;
+  const available = cases.filter(x => !isDeleted(x));
+  const next = available.find(x => x.id == id) || available.find(x => !x.archived) || available[0];
+  c = next ? await api("/" + next.id) : null;
+  if (c) localStorage.satyaKhojCase = c.id;
+  else localStorage.removeItem("satyaKhojCase");
   selected = null;
-  go("overview");
+  go(c ? "overview" : "register");
 }
 function go(next, focusFile = "") {
   fixFile = focusFile;
   fixDay = "";
-  if (viewport?.cid !== c.id) viewport = null;
-  if (streetCase !== c.id) streetCase = null;
+  if (viewport?.cid !== c?.id) viewport = null;
+  if (streetCase !== c?.id) streetCase = null;
   modal.close();
   view = next;
   claimFilter = q = label = day = source = "";
@@ -159,6 +158,14 @@ function go(next, focusFile = "") {
 }
 function render() {
   disposeMap();
+  if (!c) {
+    $("aside").innerHTML = `<div class="brand">${icon("fingerprint",36)}SatyaKhoj</div><nav>${btn("go:register","Case register","folder-open","active")}</nav>`;
+    $("header").innerHTML = btn("menu","","panel-left","flat","Toggle sidebar") + flex +
+      (sessionEnd ? btn("signout","Sign out","lock-keyhole") : "");
+    main.innerHTML = blank("No cases", "Create a case or restore one below.", btn("new","New case","plus","primary")) + deletedCases();
+    document.title = "Case register · SatyaKhoj";
+    return;
+  }
   const link = (k) =>
     btn(
       "go:" + k,
@@ -225,6 +232,7 @@ function overview() {
     item("user-round", "Case subject: " + c.subject) +
       item("calendar-days", dt(c.incident)) +
       item("clock-3", timezone(c.zone)),
+    (c.archived ? "" : btn("edit", "Edit case", "pen-line")) +
     btn("go:report", "View report", "file-text") + upload(),
     `<section class="metrics">${metrics.map(([k, t, n, i]) => btn("go:" + k, `<span>${t}</span><b>${n}</b>`, i, k === "analysis" && n ? "warn" : "")).join("")}</section>
  <div id="recon"></div><div id="assist"></div>

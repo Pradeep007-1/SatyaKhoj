@@ -27,11 +27,19 @@ function show(
 async function mutate(action, body, dest) {
   if (busy) return;
   busy = true;
-  body.set("revision", c.revision);
+  const target = action === "restoreCase" ? cases.find(x => x.id === Number(body.get("id"))) : c;
+  if (target) body.set("revision", target.revision);
   const b = $("dialog [type=submit]");
   if (b) b.disabled = true;
   try {
-    c = await api(action === "new" ? "" : "/" + c.id + "/" + action, body);
+    const result = await api(action === "new" ? "" : "/" + target.id + "/" + action, body);
+    if (action === "deleteCase") {
+      await load();
+      if (c) go("register");
+      toast("Case moved to Deleted cases.");
+      return;
+    }
+    c = result;
     localStorage.satyaKhojCase = c.id;
     cases = await api("");
     selected = null;
@@ -75,6 +83,7 @@ function caseForm(edit) {
     "",
     "overview",
   );
+  if (edit) $("dialog footer").insertAdjacentHTML("afterbegin",btn("deleteCase","Delete case","","removeCase"));
 }
 function attribution(f = {}) {
   return (
@@ -211,7 +220,7 @@ document.addEventListener("input", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
     ev.preventDefault();
-    if (!modal.open) search();
+    if (c && !modal.open) search();
   }
   if (ev.key === "Escape") document.body.classList.remove("mobileNav");
 });
@@ -220,7 +229,7 @@ document.addEventListener("click", async (ev) => {
   if (!target || busy) return;
   const [act, v] = target.dataset.do.split(":"),
     id = +v,
-    f = file(id);
+    f = c && file(id);
   try {
     switch (act) {
       case "signout":await signOut();break;
@@ -236,7 +245,7 @@ document.addEventListener("click", async (ev) => {
       case "switch":
         show(
           "Switch case",
-          cases
+          cases.filter(x => !isDeleted(x))
             .map((x) =>
               btn(
                 "open:" + x.id,
@@ -288,6 +297,17 @@ document.addEventListener("click", async (ev) => {
       case "new":
         caseForm(false);
         break;
+      case "deleteCase":
+        show("Delete case?", sub(c.title,code(c)) +
+          "<p>This moves the case and its evidence to Case register → Deleted cases. You can restore them there.</p>",
+          act,"Delete case","","register");
+        $("dialog [type=submit]").className = "confirmRemove";
+        break;
+      case "restoreCase": {
+        const entry = cases.find(x => x.id === id && isDeleted(x));
+        if (entry) show("Restore case?",sub(entry.title,code(entry)),act,"Restore case",id,"overview");
+        break;
+      }
       case "edit":
         caseForm(true);
         break;

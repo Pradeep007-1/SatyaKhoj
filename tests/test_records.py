@@ -26,9 +26,27 @@ class CaseTests(unittest.TestCase):
     def post(self, action, **data):
         data.setdefault('revision', str(self.case['revision']))
         r=self.client.post('/api/cases/1/'+action,base_url=self.base,data=data,headers={'X-SatyaKhoj':'1'})
-        if r.status_code == 200:
+        if r.status_code == 200 and action != 'deleteCase':
             self.case = r.json
         return r
+
+    def test_delete_and_restore(self):
+        self.post('edit', title='Edited', officer='Officer', reference='123')
+        self.assertEqual(self.case['title'], 'Edited')
+        self.post('review', id=1, decision='Reviewed', reviewer='Officer')
+        before = self.case
+        result = self.post('deleteCase')
+        self.assertEqual(result.json, {'deleted':1})
+        self.assertEqual(self.client.get('/api/cases/1', base_url=self.base).status_code,404)
+        self.assertEqual(self.client.get('/api/cases/1/original/1', base_url=self.base).status_code,404)
+        revision = before['revision'] + 1
+        self.assertEqual(self.post('archive', revision=revision).status_code,400)
+        self.assertEqual(self.post('restoreCase', revision=revision-1).status_code,409)
+        self.assertEqual(self.post('restoreCase', revision=revision).status_code,200)
+        for key in ('files','events','reviews','claims'):
+            self.assertEqual(self.case[key],before[key])
+        self.assertEqual(self.case['archived'],0)
+        self.assertEqual(self.case['revision'],revision+1)
 
     def test_demo(self):
         self.assertEqual([a['status'] for a in self.case['claims']],['conflict','conflict','support','unknown'])

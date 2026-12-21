@@ -4,6 +4,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from flask import request, g, jsonify, send_file, abort, current_app
 
+# Case lifecycle. Other tables use archived as a binary flag.
+ACTIVE, ARCHIVED, DELETED = range(3)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS account (
@@ -231,6 +234,12 @@ def register(app,extract):
     def lookup():
         return dict(regions=regions,results=search(request.args.get('q',''),request.args.get('region','')))
 
+    @app.before_request
+    def protect_deleted():
+        cid = (request.view_args or {}).get('cid')
+        if cid is not None and request.endpoint != 'change' and get('cases',cid)['archived'] == DELETED:
+            abort(404)
+
     @app.get('/api/cases/<int:cid>')
     def read(cid):
         db().execute('BEGIN')
@@ -291,9 +300,21 @@ def register(app,extract):
             c=get('cases',cid)
             if int(field('revision'))!=c['revision']:
                 return jsonify(error='Case changed in another window. Reload before saving.'),409
+            if c['archived'] == DELETED:
+                if action != 'restoreCase':
+                    raise ValueError('Restore this case from Deleted cases first.')
+                db().execute("UPDATE cases SET archived=? WHERE id=?", (ACTIVE, cid))
+                log(cid,c['officer'],'Case restored from deleted cases',c['title'])
+                return dossier(cid)
+            if action == 'restoreCase':
+                raise ValueError('This case is not deleted.')
             if c['archived'] and action!='archive':raise ValueError('Restore the archived case before editing.')
             actor=c['officer']
-            if action=='archive':
+            if action=='deleteCase':
+                db().execute("UPDATE cases SET archived=? WHERE id=?", (DELETED, cid))
+                log(cid,actor,'Case moved to deleted cases',c['title'])
+                return jsonify(deleted=cid)
+            elif action=='archive':
                 db().execute("UPDATE cases SET archived=1-archived WHERE id=?",(cid,))
                 log(cid,actor,'Case restored' if c['archived'] else 'Case archived',c['title'])
             elif action=='edit':
