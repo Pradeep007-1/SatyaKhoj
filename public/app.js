@@ -53,8 +53,15 @@ const statuses = {
   outside: ["Outside window", "clock-3"],
   unlinked: ["Unlinked", "link-2"],
   open: ["In review", "circle-dot"],
+  newCase: ["New", "folder-open"],
+  followup: ["Follow up", "clock"],
+  ready: ["Ready to finalize", "circle-check"],
+  final: ["Finalized", "circle-check"],
   archived: ["Archived", "archive"],
 };
+function caseBadge(x) {
+  return badge(x.archived ? "archived" : x.stage || "open");
+}
 function badge(k) {
   return `<span class="badge ${k}">${icon(statuses[k][1], 14)}${statuses[k][0]}</span>`;
 }
@@ -185,7 +192,7 @@ function render() {
  <div class="bottom">${btn("help", "Help", "circle-help")}${sessionEnd ? btn("signout","Sign out","lock-keyhole") : ""}</div>`;
   $("header").innerHTML =
     `${btn("menu", "", "panel-left", "flat", "Toggle sidebar")}<div class="crumb">${btn("go:register", "Cases", "", "flat")}${icon("chevron-right", 14)}${view !== "register" ? btn("go:overview", code(c), "", "flat") + icon("chevron-right", 14) : ""}</div><strong>${pages[view][0]}</strong>${flex}
- ${btn("search", "<span>Search case</span><kbd>Ctrl K</kbd>", "search", "search", "Search case")}
+ ${btn("search", "<span>Search cases</span><kbd>Ctrl K</kbd>", "search", "search", "Search cases and evidence")}
  <button type="button" class="person accountBtn" data-do="account" title="${h(signedIn)}" aria-label="Investigator profile"><b>${h(
    signedIn
      .split(/\s+/)
@@ -205,7 +212,7 @@ function render() {
     report,
     audit,
   }[view]();
-  main.innerHTML = `<div class="heading"><div><div class="title"><h1>${h(title)}</h1>${view === "overview" ? badge(c.archived ? "archived" : "open") : ""}</div><div class="sub">${sub}</div></div><div class="row">${actions}</div></div>${c.archived && view !== "register" ? '<div class="notice">Archived case · Read only ' + btn("archive", "Restore case", "archive-restore") + "</div>" : ""}${view === "register" ? "" : fileWarnings()}${html}`;
+  main.innerHTML = `<div class="heading"><div><div class="title"><h1>${h(title)}</h1>${view === "overview" ? caseBadge(c) : ""}</div><div class="sub">${sub}</div></div><div class="row">${actions}</div></div>${c.archived && view !== "register" ? '<div class="notice">Archived case · Read only ' + btn("archive", "Restore case", "archive-restore") + "</div>" : ""}${view === "register" ? "" : fileWarnings()}${html}`;
   if (view === "overview") draw();
   if(view==="graph") bindGraph();
   if(view==="assistant") bindAsk();
@@ -215,9 +222,9 @@ function render() {
   document.title = pages[view][0] + " · SatyaKhoj";
 }
 const newClaim = () =>
-  c.archived ? "" : btn("claim", "Record statement", "plus", "primary");
+  c.archived || c.conclusion ? "" : btn("claim", "Record statement", "plus", "primary");
 const upload = () =>
-  c.archived ? "" : btn("upload", "Add evidence", "upload", "primary");
+  c.archived || c.conclusion ? "" : btn("upload", "Add evidence", "upload", "primary");
 const blank = (title, sub, action = "") =>
   `<div class="blank">${icon("folder-open", 30)}<h3>${title}</h3><p>${sub}</p>${action}</div>`;
 function overview() {
@@ -232,9 +239,9 @@ function overview() {
     item("user-round", "Case subject: " + c.subject) +
       item("calendar-days", dt(c.incident)) +
       item("clock-3", timezone(c.zone)),
-    (c.archived ? "" : btn("edit", "Edit case", "pen-line")) +
+    (c.archived ? "" : c.conclusion ? btn("go:reviews","Review case","circle-check") : btn("edit", "Edit case", "pen-line")) +
     btn("go:report", "View report", "file-text") + upload(),
-    `<section class="metrics">${metrics.map(([k, t, n, i]) => btn("go:" + k, `<span>${t}</span><b>${n}</b>`, i, k === "analysis" && n ? "warn" : "")).join("")}</section>
+    `${conclusionText()}<section class="metrics">${metrics.map(([k, t, n, i]) => btn("go:" + k, `<span>${t}</span><b>${n}</b>`, i, k === "analysis" && n ? "warn" : "")).join("")}</section>
  <div id="recon"></div><div id="assist"></div>
  <section class="panel"><div class="bar"><h2>Statement assessment</h2>${flex}${btn("go:claims", "All statements " + icon("arrow-right", 15), "", "text")}</div>${claims().length ? statementTable(claims().slice(0, 5)) : blank("No statements yet", "Add a statement to start comparing records.", newClaim())}</section>`,
   ];

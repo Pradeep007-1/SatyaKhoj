@@ -120,9 +120,9 @@ function inspectFile(f) {
  ${highlight ? '<div class="keyrecord">' + badge(result(highlight)) + btn("event:" + highlight.id, h(time(highlight.stamp) + " · " + (highlight.mentioned ? highlight.detail : highlight.location || highlight.detail) + " · " + highlight.ref), "arrow-up-right", "text") + "</div>" : ""}
  <div class="row wrap">${gps ? btn("mapFile:" + gps.id, "View map", "map", "primary") : ""}
  <a class="button" download href="/api/cases/${c.id}/original/${f.id}">${icon("download")}Download</a>
- ${c.archived ? "" : btn("clock:" + f.id, "Adjust clock", "clock-3")}</div>
+ ${c.archived || c.conclusion ? "" : btn("clock:" + f.id, "Adjust clock", "clock-3")}</div>
  <details class="filetools"><summary>File options</summary>
- <div class="row wrap">${c.archived ? "" : btn("verify:" + f.id, "Verify hash", "shield-check") + btn("attribute:" + f.id, "Attribution", "link-2") + btn("toggleFile:" + f.id, f.archived ? "Restore" : "Archive", "archive")}</div>
+ <div class="row wrap">${c.archived ? "" : btn("verify:" + f.id, "Verify hash", "shield-check") + (c.conclusion ? "" : btn("attribute:" + f.id, "Attribution", "link-2") + btn("toggleFile:" + f.id, f.archived ? "Restore" : "Archive", "archive"))}</div>
  <small>SHA-256</small><pre>${h(f.sha)}</pre></details>`,
   );
 }

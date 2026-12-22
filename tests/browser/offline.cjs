@@ -121,10 +121,24 @@ const { chromium } = require("playwright-core"),
     await click("close");
     await click("go:register");
     await click("new");
-    await fill("title", "Demo");
+    await fill("title", "121");
+    await fill("reference", "FIR 123");
     await fill("subject", "Shreya");
     await fill("incident", "2026-12-21");
     await submit();
+    await click("go:register");
+    await click("open:1");
+    await p.waitForSelector("h1:text('Harbour Road warehouse theft')");
+    await p.keyboard.press("Control+k");
+    for (const query of ["Shreya","fir123","SK-2026-002","121"]) {
+      await p.fill("#find",query);
+      assert.equal(await p.locator('#matches [data-do="open:2"]').count(),1);
+    }
+    await p.waitForTimeout(500);
+    assert.equal(await p.locator("#related").innerText(),"");
+    await p.press("#find","Enter");
+    await p.waitForSelector("h1:text('121')");
+    console.log("CROSS-CASE SEARCH PASSED");
     await click("go:claims");
     await click("claim");
     await fill("body", "I was at Home from 8 PM to 10 PM.");
@@ -180,6 +194,23 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector('tbody tr[data-do="detail:5"]',{timeout:4000})
     assert(await p.locator('tbody').first().innerText().then(t=>t.includes("Reviewed")))
     console.log("REVIEW WITHOUT NOTE PASSED")
+    await click("finalize")
+    await p.selectOption('dialog [name=outcome]',"Inconclusive")
+    await fill("note","Need a second source.")
+    await submit()
+    await p.reload()
+    await p.waitForSelector(".badge.final")
+    await click("go:report")
+    assert.match(await p.locator(".brief").innerText(),/Need a second source/)
+    await click("go:register")
+    await p.selectOption("#label","final")
+    assert.equal(await p.locator("#rows tbody tr").count(),1)
+    await click("go:reviews")
+    await click("reopen")
+    await fill("reason","New record found")
+    await submit()
+    await p.waitForSelector('[data-do="finalize"]')
+    console.log("FINAL REVIEW AND REOPEN PASSED")
     await click("switch");
     assert.equal(await p.locator('dialog [data-do="archive"]').count(), 0);
     await click("edit");

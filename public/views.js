@@ -125,7 +125,22 @@ function deletedCases() {
     table("Case|Subject|",deleted.map(x => tr("",sub(x.title,code(x)),h(x.subject),
       btn("restoreCase:" + x.id,"Restore","archive-restore")))) + "</details>";
 }
+function searchKey(value) {
+  return String(value ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g," ");
+}
+function caseRank(x,query) {
+  return [x.title,code(x),x.reference].some(value => searchKey(value) === query) ? 0 : 1;
+}
+function matchesCase(x,query) {
+  const parts = [x.title,code(x),x.reference,x.subject,x.officer,x.incident].map(searchKey);
+  return !query || parts.some(value => value.includes(query)) ||
+    [code(x), x.reference].some(value => {
+      const compact = s => searchKey(s).replace(/[\s./_-]+/g,"");
+      return compact(query) && compact(value).includes(compact(query));
+    });
+}
 function caseAction() {
+  if (c.conclusion) return btn("go:reviews","Review case","circle-check");
   return c.archived
     ? btn("archive", "Restore case", "archive-restore")
     : btn("edit", "Edit case", "pen-line");
@@ -140,12 +155,12 @@ function register() {
     btn("new", "New case", "plus", "primary"),
     '<section class="panel">' +
       filters(
-        '<select id="label" aria-label="Case status"><option value="">All cases</option><option value="active">Active</option><option value="archived">Archived</option></select>',
+        '<select id="label" aria-label="Case status"><option value="">All cases</option><option value="active">Active</option><option value="open">In review</option><option value="newCase">New</option><option value="followup">Follow up</option><option value="ready">Ready to finalize</option><option value="final">Finalized</option><option value="archived">Archived</option></select>',
       ) +
       `</section>
 <section class="panel"><div class="bar"><h2>Selected case</h2>${flex}${caseAction()}</div>
 <div class="dossier"><div>${sub(c.title, code(c) + " · " + c.reference)}</div><div>${sub(c.officer, "Case officer")}</div><div>${sub(dt(c.incident), "Incident date")}</div><div>${sub(timezone(c.zone), "Fixed offset")}</div></div>
-<div class="bar">${badge(c.archived ? "archived" : "open")}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>` + deletedCases(),
+<div class="bar">${caseBadge(c)}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>` + deletedCases(),
   ];
 }
 function timeline() {
@@ -215,8 +230,8 @@ function filterRows() {
   } else if (view === "register") {
     list = cases.filter(
       (x) =>
-        !isDeleted(x) && (!label || !!x.archived === (label === "archived")) &&
-        match([code(x), x.title, x.reference, x.officer, x.subject]),
+        !isDeleted(x) && (!label || (x.archived ? label === "archived" : label === "active" || x.stage === label)) &&
+        matchesCase(x, searchKey(q)),
     );
     cols = "Case|Subject|Officer|Statements|Files|Status|";
     row = (x) =>
@@ -227,7 +242,7 @@ function filterRows() {
         h(x.officer),
         x.claims,
         x.files,
-        badge(x.archived ? "archived" : "open"),
+        caseBadge(x),
         btn("open:" + x.id, "Open", "arrow-right", "text"),
       );
   } else {
@@ -294,7 +309,7 @@ function evidenceList(a, print = false) {
     : '<p class="empty">No comparable records within this window.</p>';
 }
 function card(a, print = false) {
-  return `<section class="panel"><div class="pad"><div class="row"><code>${ref(a)}</code>${badge(a.status)}${flex}${print ? "" : btn("detail:" + a.id, "Review", "arrow-right")}</div><h3>“${h(a.body)}”</h3><small>${period(a)} · ${h(a.ref)} · ${h(a.place || a.kind)}</small>${a.review ? "<p>" + h(a.review.decision + " · " + a.review.reviewer + (a.review.note ? " — " + a.review.note : "")) + "</p>" : ""}</div>${evidenceList(a, print)}</section>`;
+  return `<section class="panel"><div class="pad"><div class="row"><code>${ref(a)}</code>${badge(a.status)}${flex}${print ? "" : btn("detail:" + a.id, c.conclusion ? "View" : "Review", "arrow-right")}</div><h3>“${h(a.body)}”</h3><small>${period(a)} · ${h(a.ref)} · ${h(a.place || a.kind)}</small>${a.review ? "<p>" + h(a.review.decision + " · " + a.review.reviewer + (a.review.note ? " — " + a.review.note : "")) + "</p>" : ""}</div>${evidenceList(a, print)}</section>`;
 }
 function analysis() {
   return [
@@ -315,12 +330,27 @@ function analysis() {
       rules(),
   ];
 }
+function conclusionText() {
+  const result=c.conclusion;
+  if (!result) return "";
+  return `<section class="panel pad"><div class="cap">Investigator conclusion</div><h2>${h(result.outcome)}</h2><p style="white-space:pre-wrap;overflow-wrap:anywhere">${h(result.note)}</p><small>${h(result.reviewer)} · ${caseTime(result.created)}</small></section>`;
+}
 function reviews() {
+  const all=claims();
+  const count=all.filter(a => a.review).length;
+  const failed=files().some(f => f.verified === false);
+  const hint=c.conclusion ? "Finalized" : !all.length ? "Add a statement to begin the review." :
+    failed ? "Resolve failed evidence checks before finalizing." :
+    c.stage==="followup" ? "Resolve follow-ups before finalizing." :
+    c.stage==="ready" ? "All statements reviewed" : count+" of "+all.length+" reviewed";
+  const action = c.archived ? "" : c.conclusion ? btn("reopen","Reopen case","pen-line") :
+    !all.length ? newClaim() : c.stage==="ready" && !failed ? btn("finalize","Finalize case","circle-check","primary") :
+    failed ? btn("go:vault","Check evidence","files") : "";
   return [
     "Review case",
-    "",
-    "",
-    '<section class="panel">' +
+    hint,
+    action,
+    conclusionText() + '<section class="panel">' +
       table(
         "Statement|Assessment|Review|Reviewer|",
         claims().map((a) =>
@@ -330,7 +360,7 @@ function reviews() {
             badge(a.status),
             a.review ? sub(a.review.decision, a.review.note || "") : "Pending",
             h(a.review?.reviewer || "—"),
-            btn("detail:" + a.id, "Review", "arrow-right", "text"),
+            btn("detail:" + a.id, c.conclusion || c.archived ? "View" : a.review ? "Edit review" : "Review", "arrow-right", "text"),
           ),
         ),
       ) +
@@ -339,7 +369,7 @@ function reviews() {
 }
 function reportText() {
   return `<div class="panel pad"><div class="cap">SatyaKhoj · Case report ${c.sample ? "· Fictional case" : ""}</div><h1>${h(c.title)}</h1><p>${code(c)} · ${h(c.reference)} · ${dt(c.incident)} · ${timezone(c.zone)}</p><p>Subject — ${h(c.subject)} &nbsp; Officer — ${h(c.officer)}</p><p>${claims().length} statements · ${files().length} active files · ${conflicts().length} potential conflicts</p><small>Revision ${c.revision} · Generated ${caseTime(new Date().toISOString())}</small></div>
-   ${fileWarnings()}${claims()
+   ${conclusionText() || "<p>Case status · " + caseBadge(c) + "</p>"}${fileWarnings()}${claims()
      .map((a) => card(a, true))
      .join("")}${printLeads()}<h2>Evidence register</h2>
  ${files()

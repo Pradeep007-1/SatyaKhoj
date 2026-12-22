@@ -48,6 +48,32 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(self.case['archived'],0)
         self.assertEqual(self.case['revision'],revision+1)
 
+    def test_case_progress_and_final_review(self):
+        def stage():
+            return self.client.get('/api/cases',base_url=self.base).json[0]['stage']
+        form=dict(outcome='Inconclusive',reviewer='A. Rao',note='Location data missing')
+        self.assertEqual(stage(),'open')
+        self.assertEqual(self.post('finalize',**form).status_code,400)
+        for a in self.case['claims']:
+            self.post('review',id=a['id'],decision='Reviewed')
+        self.assertEqual(stage(),'ready')
+        self.post('review',id=1,decision='Follow up')
+        self.assertEqual(stage(),'followup')
+        self.assertEqual(self.post('finalize',**form).status_code,400)
+        self.post('review',id=1,decision='Disputed')
+        self.assertEqual(self.post('finalize',**(form|dict(note=' '))).status_code,400)
+        self.assertEqual(self.post('finalize',**(form|dict(outcome='Other'))).status_code,400)
+        self.assertEqual(self.post('finalize',**form).status_code,200)
+        self.assertEqual(stage(),'final')
+        self.assertEqual(self.read()['conclusion']['reviewer'],'A. Rao')
+        self.assertEqual(self.post('review',id=2,decision='Reviewed').status_code,400)
+        self.assertEqual(self.post('reopen',reason='New records').status_code,200)
+        self.assertEqual(stage(),'ready')
+        self.assertIsNone(self.read()['conclusion'])
+        self.assertTrue(any(x['action']=='Case finalized' and form['note'] in x['detail'] for x in self.case['audit']))
+        self.post('clock',id=3,correction='60',reason='Sync')
+        self.assertEqual(stage(),'open')
+
     def test_demo(self):
         self.assertEqual([a['status'] for a in self.case['claims']],['conflict','conflict','support','unknown'])
         self.assertEqual(self.case['events'][0]['stamp'],'2026-12-18T19:05:03')

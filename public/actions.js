@@ -173,19 +173,24 @@ function reason(e, a) {
 function inspectClaim(a) {
   show(
     "Statement " + ref(a),
-    `<div class="row">${a.archived ? badge("archived") : badge(a.status)}${flex}${c.archived ? "" : btn("toggleClaim:" + a.id, a.archived ? "Restore" : "Archive", "archive", "text")}</div><h3>“${h(a.body)}”</h3><small>${period(a)} · ${h(a.place || a.kind)} · ${h(a.ref)}</small>
+    `<div class="row">${a.archived ? badge("archived") : badge(a.status)}${flex}${c.archived || c.conclusion ? "" : btn("toggleClaim:" + a.id, a.archived ? "Restore" : "Archive", "archive", "text")}</div><h3>“${h(a.body)}”</h3><small>${period(a)} · ${h(a.place || a.kind)} · ${h(a.ref)}</small>
  ${a.archived ? "" : evidenceList(a)}${a.review ? "<p>" + h(a.review.reviewer + " · " + a.review.decision + (a.review.note ? " — " + a.review.note : "")) + "</p>" : ""}
- ${c.archived || a.archived ? "" : "<hr><h2>Review case</h2>" + select("Decision", "decision", { Reviewed: "Reviewed", "Follow up": "Follow up", Disputed: "Disputed" }) + '<details><summary>Add note</summary><textarea name="note" aria-label="Note" rows="2" maxlength="2000"></textarea></details>'}`,
-    c.archived || a.archived ? "" : "review",
+ ${c.archived || c.conclusion || a.archived ? "" : "<hr><h2>Review statement</h2>" + select("Decision", "decision", { Reviewed: "Reviewed", "Follow up": "Follow up", Disputed: "Disputed" }) + '<details><summary>Add note</summary><textarea name="note" aria-label="Note" rows="2" maxlength="2000"></textarea></details>'}`,
+    c.archived || c.conclusion || a.archived ? "" : "review",
     "Save review",
     a.id,
     "reviews",
   );
+  if (a.review && $("dialog [name=decision]")) {
+    $("dialog [name=decision]").value=a.review.decision;
+    $("dialog [name=note]").value=a.review.note || "";
+    if (a.review.note) $("dialog details textarea[name=note]").closest("details").open=true;
+  }
 }
 function search() {
   show(
-    "Search this case",
-    '<input type="search" id="find" placeholder="Search by keyword or meaning" autofocus><div id="matches"></div><div id="related"></div>',
+    "Search cases and evidence",
+    '<input type="search" id="find" aria-label="Search cases and evidence" placeholder="Case title, ID, FIR, person or keyword" autofocus><div id="matches"></div><div id="related"></div>',
   );
   const arr = [
     ...c.claims.map((a) => ["detail:" + a.id, a.body, "quote"]),
@@ -196,18 +201,32 @@ function search() {
       kindIcon(e),
     ]),
   ];
-  $("#find").oninput = () => {
-    relatedSearch($("#find"));
+  const input = $("#find");
+  input.oninput = () => {
+    const query = searchKey(input.value);
+    const hits = cases.filter(x => !isDeleted(x) && matchesCase(x,query))
+      .sort((a,b) => caseRank(a,query) - caseRank(b,query));
+    const caseLinks = hits.slice(0,40).map(x =>
+      btn("open:" + x.id, "<span>" + sub(x.title, [code(x), x.reference, x.subject, x.archived ? "Archived" : ""].filter(Boolean).join(" · ")) + "</span>", "folder-open", "match")
+    ).join("");
+    const evidence = query ? arr.filter(t => searchKey(t[1]).includes(query))
+      .slice(0,40).map(([act,t,i]) => btn(act,h(t),i,"match")).join("") : "";
     $("#matches").innerHTML =
-      arr
-        .filter((t) =>
-          t[1].toLowerCase().includes($("#find").value.toLowerCase()),
-        )
-        .slice(0, 40)
-        .map(([act, t, i]) => btn(act, h(t), i, "match"))
-        .join("") || "<p>No matches</p>";
+      ((caseLinks ? '<div class="cap">Cases</div>' + caseLinks : "") +
+       (evidence ? '<div class="cap">Within ' + h(c.title) + '</div>' + evidence : "")) ||
+      "<p>No exact matches</p>";
+    if (hits.length) {
+      clearTimeout(searchTimer);
+      $("#related").replaceChildren();
+    } else relatedSearch(input);
   };
-  $("#find").oninput();
+  input.onkeydown = ev => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      $("#matches button")?.click();
+    }
+  };
+  input.oninput();
 }
 document.addEventListener("input", (ev) => {
   const id = ev.target.id,
@@ -235,6 +254,11 @@ document.addEventListener("click", async (ev) => {
     id = +v,
     f = c && file(id);
   try {
+    if (c?.conclusion && ["edit","archive","claim","upload","scan","attribute","clock","toggleClaim","toggleFile","deleteCase"].includes(act)) {
+      go("reviews");
+      toast("Reopen the case to make changes.");
+      return;
+    }
     switch (act) {
       case "signout":await signOut();break;
       case "account":accountDialog();break;
@@ -311,6 +335,18 @@ document.addEventListener("click", async (ev) => {
         if (entry) show("Restore case?",sub(entry.title,code(entry)),act,"Restore case",id,"overview");
         break;
       }
+      case "finalize":
+        show("Finalize case", sub(c.title,code(c)) +
+          select("Investigator conclusion","outcome",{"":"Select a conclusion","Alibi supported":"Alibi supported","Alibi contradicted":"Alibi contradicted","Inconclusive":"Inconclusive"},"") +
+          field("Reviewed by","reviewer",signedIn === "Investigator" ? c.officer : signedIn,"text",'required maxlength="100"') +
+          area("Reasons for this conclusion","note") +
+          "<small>Finalizing locks changes until you reopen the case.</small>",
+          act,"Save and finalize","","reviews");
+        break;
+      case "reopen":
+        show("Reopen case",sub(c.title,code(c))+area("Reason for reopening","reason")+
+          "<small>The previous conclusion will remain in History.</small>",act,"Reopen case","","reviews");
+        break;
       case "edit":
         caseForm(true);
         break;

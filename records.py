@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS reviews (
  id INTEGER PRIMARY KEY, cid INTEGER REFERENCES cases, claim INTEGER REFERENCES claims, decision TEXT,
  note TEXT, reviewer TEXT, created TEXT, valid INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS conclusions (
+ cid INTEGER PRIMARY KEY REFERENCES cases, outcome TEXT NOT NULL, note TEXT NOT NULL,
+ reviewer TEXT NOT NULL, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit (
  id INTEGER PRIMARY KEY, cid INTEGER REFERENCES cases, created TEXT, actor TEXT, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS checks (
@@ -109,8 +112,32 @@ def display_type(event):
     return event['type']
 
 
+OUTCOMES = ('Alibi supported', 'Alibi contradicted', 'Inconclusive')
+
+# Derive progress from current reviews in both the register and the case detail.
+PROGRESS = """
+ SELECT c.id AS case_id, d.outcome,
+   count(a.id) AS total_claims, count(r.id) AS reviewed,
+   count(CASE WHEN r.decision='Follow up' THEN 1 END) AS pending_followup
+ FROM cases c LEFT JOIN conclusions d ON d.cid=c.id
+ LEFT JOIN claims a ON a.cid=c.id AND a.archived=0
+ LEFT JOIN reviews r ON r.claim=a.id AND r.valid=1
+ {where}
+ GROUP BY c.id,d.outcome
+"""
+
+def progress(row):
+    if row['outcome']:return 'final'
+    if row['pending_followup']:return 'followup'
+    if not row['total_claims']:return 'newCase'
+    if row['reviewed']==row['total_claims']:return 'ready'
+    return 'open'
+
 def dossier(cid):
     c=get('cases',cid)
+    summary=rows(PROGRESS.format(where='WHERE c.id=?'),cid)[0]
+    c['stage']=progress(summary)
+    c['conclusion']=next(iter(rows('SELECT * FROM conclusions WHERE cid=?',cid)),None)
     c['files']=rows("""SELECT f.id,name,sha,device,linked,correction,skipped,archived,length(content) AS size,
         (SELECT count(*) FROM events WHERE fid=f.id) AS total FROM files f WHERE cid=? ORDER BY id""",cid)
     checks={row['fid']:row for row in rows('SELECT checks.* FROM checks JOIN files ON files.id=checks.fid WHERE files.cid=?',cid)}
@@ -226,9 +253,12 @@ def register(app,extract):
 
     @app.get('/api/cases')
     def cases():
-        return rows("""SELECT c.*, (SELECT count(*) FROM claims WHERE cid=c.id AND archived=0) AS claims,
+        items=rows(f"""SELECT c.*,p.*,p.total_claims AS claims,
           (SELECT count(*) FROM files WHERE cid=c.id AND archived=0) AS files,
-          (SELECT max(created) FROM audit WHERE cid=c.id) AS modified FROM cases c ORDER BY id DESC""")
+          (SELECT max(created) FROM audit WHERE cid=c.id) AS modified
+          FROM cases c JOIN ({PROGRESS.format(where='')}) p ON p.case_id=c.id ORDER BY c.id DESC""")
+        for item in items:item['stage']=progress(item)
+        return items
 
     @app.post('/api/cases')
     def create():
@@ -328,7 +358,27 @@ def register(app,extract):
                 raise ValueError('This case is not deleted.')
             if c['archived'] and action!='archive':raise ValueError('Restore the archived case before editing.')
             actor=c['officer']
-            if action=='deleteCase':
+            summary=rows(PROGRESS.format(where='WHERE c.id=?'),cid)[0]
+            if summary['outcome'] and action not in ('reopen','verify','verifyAll'):
+                raise ValueError('Reopen the case in Review case before making changes.')
+            if action=='finalize':
+                if progress(summary)!='ready':
+                    raise ValueError('Review each statement and resolve follow-ups first.')
+                if rows('SELECT f.id FROM files f JOIN checks k ON k.fid=f.id WHERE f.cid=? AND f.archived=0 AND k.actual<>f.sha',cid):
+                    raise ValueError('Resolve failed evidence checks before finalizing.')
+                outcome=field('outcome')
+                if outcome not in OUTCOMES:raise ValueError('Select a conclusion.')
+                note=field('note')
+                reviewer=field('reviewer')
+                if len(note)>2000 or len(reviewer)>100:raise ValueError('Shorten the reviewer name or note.')
+                db().execute('INSERT INTO conclusions(cid,outcome,note,reviewer,created) VALUES(?,?,?,?,?)',
+                             (cid,outcome,note,reviewer,now()))
+                log(cid,actor,'Case finalized',f'{outcome} · {reviewer} · {note}')
+            elif action=='reopen':
+                if not summary['outcome']:raise ValueError('This case is already open.')
+                db().execute('DELETE FROM conclusions WHERE cid=?',(cid,))
+                log(cid,actor,'Case reopened',field('reason'))
+            elif action=='deleteCase':
                 db().execute("UPDATE cases SET archived=? WHERE id=?", (DELETED, cid))
                 log(cid,actor,'Case moved to deleted cases',c['title'])
                 return jsonify(deleted=cid)
@@ -395,6 +445,9 @@ def register(app,extract):
                     log(cid,actor,'Hash matched' if ok else 'HASH MISMATCH',f"F-{f['id']:02} · {f['name']}")
                 if not results:raise ValueError('No files to verify.')
                 if not all(results):
+                    if summary['outcome']:
+                        db().execute('DELETE FROM conclusions WHERE cid=?',(cid,))
+                        log(cid,actor,'Case reopened','Evidence integrity check failed')
                     db().execute('UPDATE reviews SET valid=0 WHERE cid=?',(cid,))
                 if action=='verifyAll':
                     log(cid,actor,'Integrity check',f'{sum(results)} of {len(results)} files matched')

@@ -415,7 +415,7 @@ main {
   color: #146e57;
   background: #e5f4ed;
 }
-.badge.open {
+.badge.newCase, .badge.open {
   color: #225c88;
   background: #e4eef8;
   margin-left: 3px;
@@ -913,6 +913,11 @@ footer {
   display: block;
   margin: 6px;
 }
+.badge.final {background: #dff3ed; color: #146452;}
+.badge.ready {background: #e2eff8; color: #225c88;}
+.badge.followup {background: #fff0d8; color: #825108;}
+#matches .cap {margin-top: 16px;}
+#matches .match strong, #matches .match small {display: block; overflow-wrap:anywhere;}
 .match {
   width: 100%;
   justify-content: flex-start;

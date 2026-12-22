@@ -86,7 +86,7 @@ function relatedSearch(input) {
     query = input.value.trim();
   clearTimeout(searchTimer);
   root.innerHTML = "";
-  if (query.length < 3) return;
+  if (query.length < 3 || !/\p{L}/u.test(query) || !c.events.length) return;
   root.innerHTML = "<small>Searching…</small>";
   searchTimer = setTimeout(async () => {
     const data = new FormData();
