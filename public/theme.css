@@ -230,10 +230,8 @@ aside {
   font-weight: 690;
   letter-spacing: -1.25px;
 }
-.brand svg {
-  color: #72d2c1;
-  stroke-width: 1.6;
-}
+.brand .saffron { color: #ff9933; }
+.brand .green { color: #41c873; }
 nav,
 .bottom {
   padding: 0 14px;

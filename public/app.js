@@ -163,10 +163,12 @@ function go(next, focusFile = "") {
   render();
   window.scrollTo(0, 0);
 }
+const brandMarkup = `<div class="brand"><img src="/public/mark.svg" alt="" width="42" height="42"><span><span class="saffron">Sat</span>ya<span class="green">Khoj</span></span></div>`;
+
 function render() {
   disposeMap();
   if (!c) {
-    $("aside").innerHTML = `<div class="brand">${icon("fingerprint",36)}SatyaKhoj</div><nav>${btn("go:register","Case register","folder-open","active")}</nav>`;
+    $("aside").innerHTML = `${brandMarkup}<nav>${btn("go:register","Case register","folder-open","active")}</nav>`;
     $("header").innerHTML = btn("menu","","panel-left","flat","Toggle sidebar") + flex +
       (sessionEnd ? btn("signout","Sign out","lock-keyhole") : "");
     main.innerHTML = blank("No cases", "Create a case or restore one below.", btn("new","New case","plus","primary")) + deletedCases();
@@ -184,7 +186,7 @@ function render() {
       view === k ? "active" : "",
     );
   $("aside").innerHTML =
-    `<div class="brand">${icon("fingerprint", 36)}SatyaKhoj</div>
+    `${brandMarkup}
  <nav>${link("register")}<hr><div class="caption">Active case</div>
  ${btn("switch", "<span><strong>" + code(c) + "</strong><small>" + h(c.title) + "</small></span>" + icon("chevrons-up-down"), "", "switch")}
  ${["overview", "claims", "vault", "timeline", "analysis", "graph", "assistant"].map(link).join("")}
