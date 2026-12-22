@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from server import app, extract
-from records import db, seed, SCHEMA
+from records import db, SCHEMA
+from tests.sample_case import seed
 
 class CaseTests(unittest.TestCase):
     def setUp(self):

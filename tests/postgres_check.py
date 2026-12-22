@@ -18,7 +18,8 @@ os.environ.update(DATABASE_URL=make_conninfo(url, options="-c search_path=" + bo
                   SATYAKHOJ_PASSWORD=secrets.token_urlsafe(24))
 from tests import test_records
 from server import app, extract
-from records import db, SCHEMA, seed
+from records import db, SCHEMA
+from tests.sample_case import seed
 
 class HostedCases(test_records.CaseTests):
     def setUp(self):

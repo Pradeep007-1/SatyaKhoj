@@ -12,7 +12,7 @@ After setup the same launcher works offline. The local map is available without 
 
 ## Try a case
 
-Open the sample case and inspect a flagged statement. Follow the source reference to compare the timestamp and original text. Additional fictional inputs are in [demo](demo). The calibration note describes a clock adjustment for phone.csv.
+New workspaces start empty. Select **New case** to begin. You can use fictional inputs from [demo](demo). The calibration note describes a clock adjustment for phone.csv.
 
 ## Data and limitations
 
