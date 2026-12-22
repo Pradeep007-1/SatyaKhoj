@@ -33,12 +33,14 @@ async function mutate(action, body, dest) {
   if (b) b.disabled = true;
   try {
     const result = await api(action === "new" ? "" : "/" + target.id + "/" + action, body);
-    if (["deleteCase","restoreCase","new"].includes(action)) {
+    if (action === "deleteCase") {
       await load();
-      toast({deleteCase:"Case moved to Deleted cases.",restoreCase:"Case restored.",new:"Case created."}[action]);
+      if (c) go("register");
+      toast("Case moved to Deleted cases.");
       return;
     }
     c = result;
+    localStorage.satyaKhojCase = c.id;
     cases = await api("");
     selected = null;
     go(dest);
@@ -79,7 +81,7 @@ function caseForm(edit) {
     edit ? "edit" : "new",
     edit ? "Save changes" : "Create case",
     "",
-    view,
+    "overview",
   );
   if (edit) $("dialog footer").insertAdjacentHTML("afterbegin",btn("deleteCase","Delete case","","removeCase"));
 }
@@ -187,10 +189,10 @@ function inspectClaim(a) {
 }
 function search() {
   show(
-    c ? "Search cases and evidence" : "Search cases",
+    "Search cases and evidence",
     '<input type="search" id="find" aria-label="Search cases and evidence" placeholder="Case title, ID, FIR, person or keyword" autofocus><div id="matches"></div><div id="related"></div>',
   );
-  const arr = !c ? [] : [
+  const arr = [
     ...c.claims.map((a) => ["detail:" + a.id, a.body, "quote"]),
     ...c.files.map((f) => ["file:" + f.id, f.name, "files"]),
     ...c.events.map((e) => [
@@ -213,7 +215,7 @@ function search() {
       ((caseLinks ? '<div class="cap">Cases</div>' + caseLinks : "") +
        (evidence ? '<div class="cap">Within ' + h(c.title) + '</div>' + evidence : "")) ||
       "<p>No exact matches</p>";
-    if (!c || hits.length) {
+    if (hits.length) {
       clearTimeout(searchTimer);
       $("#related").replaceChildren();
     } else relatedSearch(input);
@@ -241,7 +243,7 @@ document.addEventListener("input", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
     ev.preventDefault();
-    if (!modal.open) search();
+    if (c && !modal.open) search();
   }
   if (ev.key === "Escape") document.body.classList.remove("mobileNav");
 });
@@ -330,7 +332,7 @@ document.addEventListener("click", async (ev) => {
         break;
       case "restoreCase": {
         const entry = cases.find(x => x.id === id && isDeleted(x));
-        if (entry) show("Restore case?",sub(entry.title,code(entry)),act,"Restore case",id,"register");
+        if (entry) show("Restore case?",sub(entry.title,code(entry)),act,"Restore case",id,"overview");
         break;
       }
       case "finalize":

@@ -31,14 +31,7 @@ const { chromium } = require("playwright-core"),
         await p.locator("form [type=submit]").click();
         await p.waitForSelector("dialog", { state: "hidden" });
       };
-    const openFromRegister = async id => {
-      await p.waitForSelector('main h1:text-is("Case register")')
-      assert.equal(await p.locator('[data-do="switch"], #geo, .dossier').count(), 0)
-      await p.locator('#rows button[data-do="open:' + id + '"]').click()
-    }
-    await p.addInitScript(() => localStorage.setItem('satyaKhojCase','1'))
     await p.goto("http://127.0.0.1:" + process.argv[2] + "/");
-    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     await click("go:graph")
     await p.waitForSelector(".branch")

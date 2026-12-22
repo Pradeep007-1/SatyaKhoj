@@ -121,7 +121,7 @@ function filters(extra = "") {
 function deletedCases() {
   const deleted = cases.filter(isDeleted);
   if (!deleted.length) return "";
-  return `<details class="panel" ${cases.some(x => !isDeleted(x)) ? "" : "open"}><summary class="bar">Deleted cases (${deleted.length})</summary>` +
+  return `<details class="panel" ${c ? "" : "open"}><summary class="bar">Deleted cases (${deleted.length})</summary>` +
     table("Case|Subject|",deleted.map(x => tr("",sub(x.title,code(x)),h(x.subject),
       btn("restoreCase:" + x.id,"Restore","archive-restore")))) + "</details>";
 }
@@ -157,9 +157,10 @@ function register() {
       filters(
         '<select id="label" aria-label="Case status"><option value="">All cases</option><option value="active">Active</option><option value="open">In review</option><option value="newCase">New</option><option value="followup">Follow up</option><option value="ready">Ready to finalize</option><option value="final">Finalized</option><option value="archived">Archived</option></select>',
       ) +
-      "</section>" + (c ? `<section class="panel"><div class="bar"><h2>Selected case</h2>${flex}${caseAction()}</div>
+      `</section>
+<section class="panel"><div class="bar"><h2>Selected case</h2>${flex}${caseAction()}</div>
 <div class="dossier"><div>${sub(c.title, code(c) + " · " + c.reference)}</div><div>${sub(c.officer, "Case officer")}</div><div>${sub(dt(c.incident), "Incident date")}</div><div>${sub(timezone(c.zone), "Fixed offset")}</div></div>
-<div class="bar">${caseBadge(c)}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>` : "") + deletedCases(),
+<div class="bar">${caseBadge(c)}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>` + deletedCases(),
   ];
 }
 function timeline() {

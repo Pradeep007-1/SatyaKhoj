@@ -31,17 +31,9 @@ const { chromium } = require("playwright-core"),
         await p.locator("form [type=submit]").click();
         await p.waitForSelector("dialog", { state: "hidden" });
       };
-    const openFromRegister = async id => {
-      await p.waitForSelector('main h1:text-is("Case register")')
-      assert.equal(await p.locator('[data-do="switch"], #geo, .dossier').count(), 0)
-      await p.locator('#rows button[data-do="open:' + id + '"]').click()
-    }
-    await p.addInitScript(() => localStorage.setItem('satyaKhojCase','1'))
     await p.goto("http://127.0.0.1:" + process.argv[2] + "/");
-    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     await p.reload()
-    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     assert.equal(await p.locator('#login,[data-do=signout]').count(),0)
     await click("edit")
@@ -54,7 +46,6 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector('[data-do="restoreCase:1"]')
     await click("restoreCase:1")
     await submit()
-    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     console.log("DELETE AND RESTORE PASSED")
     console.log("DIRECT OPEN PASSED")
@@ -67,7 +58,6 @@ const { chromium } = require("playwright-core"),
     await fill('name','Test Investigator')
     await submit()
     await p.reload()
-    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     assert.equal(await p.locator('.accountBtn b').innerText(),'TI')
     console.log('PROFILE PASSED')
@@ -136,7 +126,8 @@ const { chromium } = require("playwright-core"),
     await fill("subject", "Shreya");
     await fill("incident", "2026-12-21");
     await submit();
-    await openFromRegister(1);
+    await click("go:register");
+    await click("open:1");
     await p.waitForSelector("h1:text('Harbour Road warehouse theft')");
     await p.keyboard.press("Control+k");
     for (const query of ["Shreya","fir123","SK-2026-002","121"]) {
@@ -188,7 +179,6 @@ const { chromium } = require("playwright-core"),
     await fill("reason", "Reference clock");
     await submit();
     await p.reload();
-    await openFromRegister(2)
     await p.waitForSelector(".inspector");
     assert.equal(await p.locator("tbody .support").count(), 1);
     await click("go:audit");
@@ -209,7 +199,6 @@ const { chromium } = require("playwright-core"),
     await fill("note","Need a second source.")
     await submit()
     await p.reload()
-    await openFromRegister(2)
     await p.waitForSelector(".badge.final")
     await click("go:report")
     assert.match(await p.locator(".brief").innerText(),/Need a second source/)
@@ -232,7 +221,7 @@ const { chromium } = require("playwright-core"),
     await click("edit");
     await fill("title", "Updated case title");
     await submit();
-    await p.waitForSelector('#rows strong:text-is("Updated case title")');
+    await p.waitForSelector('h1:text("Updated case title")');
     await click("go:register");
     console.log("CASE EDIT WITHOUT ARCHIVE PASSED");
     await click("new");
@@ -242,7 +231,6 @@ const { chromium } = require("playwright-core"),
     await fill("subject", "Rohan Mehra");
     await fill("incident", "2026-12-18");
     await submit();
-    await openFromRegister(3);
     await click("go:claims");
     await click("claim");
     await p.setInputFiles("#txt", "demo/interview.txt");
