@@ -1538,6 +1538,8 @@ footer {
 @media(max-width:1190px){.brand{font-size:22px;padding-left:16px;gap:7px}}
 
 summary.bar { cursor: pointer; font-weight: 600; }
+.deletedActions { justify-content: flex-end; flex-wrap: wrap; }
+.deletedActions .removeCase { color: var(--red); }
 footer .removeCase { margin-right: auto; color: var(--red); }
 footer .confirmRemove { color: white; background: var(--red); border-color: var(--red); }
 dialog footer { flex-wrap: wrap; }

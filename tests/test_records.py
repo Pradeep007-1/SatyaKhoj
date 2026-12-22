@@ -74,6 +74,27 @@ class CaseTests(unittest.TestCase):
         self.post('clock',id=3,correction='60',reason='Sync')
         self.assertEqual(stage(),'open')
 
+    def test_permanent_removal(self):
+        url='/api/cases/1/'
+        def send(action,revision,confirmation='SK-2026-001'):
+            return self.client.post(url+action,base_url=self.base,headers={'X-SatyaKhoj':'1'},
+                                    data=dict(revision=revision,confirmation=confirmation))
+        self.post('review',id=1,decision='Reviewed')
+        self.post('verifyAll')
+        rev=self.case['revision']
+        self.assertEqual(send('removeCase',rev).status_code,400)
+        self.assertEqual(send('deleteCase',rev).status_code,200)
+        self.assertEqual(send('removeCase',rev).status_code,409)
+        self.assertEqual(send('removeCase',rev+1,'wrong').status_code,400)
+        self.assertEqual(send('removeCase',rev+1).status_code,200)
+        self.assertEqual(send('restoreCase',rev+1).status_code,404)
+        with app.app_context(),db():
+            for table in ('checks','events','claims','files','reviews','conclusions','audit','cases'):
+                self.assertIsNone(db().execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone())
+        new=self.client.post('/api/cases',base_url=self.base,headers={'X-SatyaKhoj':'1'},
+            data=dict(title='Next',zone=330,subject='Test',officer='Test',incident='2026-12-01'))
+        self.assertGreater(new.json['id'],1)
+
     def test_demo(self):
         self.assertEqual([a['status'] for a in self.case['claims']],['conflict','conflict','support','unknown'])
         self.assertEqual(self.case['events'][0]['stamp'],'2026-12-18T19:05:03')

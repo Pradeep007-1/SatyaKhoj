@@ -121,9 +121,11 @@ function filters(extra = "") {
 function deletedCases() {
   const deleted = cases.filter(isDeleted);
   if (!deleted.length) return "";
-  return `<details class="panel" ${c ? "" : "open"}><summary class="bar">Deleted cases (${deleted.length})</summary>` +
+  return `<details id="deletedCases" class="panel" ${c ? "" : "open"}><summary class="bar">Deleted cases (${deleted.length})</summary>` +
     table("Case|Subject|",deleted.map(x => tr("",sub(x.title,code(x)),h(x.subject),
-      btn("restoreCase:" + x.id,"Restore","archive-restore")))) + "</details>";
+      '<div class="row deletedActions">' +
+      btn("restoreCase:" + x.id,"Restore","archive-restore") +
+      btn("removeCase:" + x.id,"Remove","","removeCase") + "</div>"))) + "</details>";
 }
 function searchKey(value) {
   return String(value ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g," ");

@@ -306,6 +306,23 @@ const { chromium } = require("playwright-core"),
       document.querySelector("#print").innerText.includes("SHA-256"),
     );
     await p.pdf({ path: "work/offline-report.pdf" });
+    await click("go:overview");
+    await click("edit");
+    await click("deleteCase");
+    await submit();
+    await click("removeCase:3");
+    await fill("confirmation","wrong");
+    await p.click("dialog [type=submit]");
+    await p.waitForSelector("dialog .error:text('exact case ID')");
+    await fill("confirmation","SK-2026-003");
+    await submit();
+    await p.reload();
+    await p.waitForSelector('main .metrics');
+    await click("go:register");
+    await p.waitForSelector("#rows tbody tr");
+    assert.equal(await p.locator('[data-do="restoreCase:3"]').count(),0);
+    assert.equal(await p.locator("#rows tbody tr").count(),2);
+    console.log("PERMANENT REMOVAL PASSED");
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     console.log("OFFLINE RUN PASSED. Zero external requests.");

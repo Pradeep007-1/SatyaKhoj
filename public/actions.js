@@ -27,16 +27,21 @@ function show(
 async function mutate(action, body, dest) {
   if (busy) return;
   busy = true;
-  const target = action === "restoreCase" ? cases.find(x => x.id === Number(body.get("id"))) : c;
+  const target = ["restoreCase","removeCase"].includes(action) ? cases.find(x => x.id === Number(body.get("id"))) : c;
   if (target) body.set("revision", target.revision);
   const b = $("dialog [type=submit]");
   if (b) b.disabled = true;
   try {
     const result = await api(action === "new" ? "" : "/" + target.id + "/" + action, body);
-    if (action === "deleteCase") {
+    if (action === "deleteCase" || action === "removeCase") {
       await load();
       if (c) go("register");
-      toast("Case moved to Deleted cases.");
+      const panel = $("#deletedCases");
+      if (panel) {
+        panel.open = true;
+        panel.scrollIntoView({block:"nearest"});
+      }
+      toast(action === "removeCase" ? "Case permanently removed." : "Case moved to Deleted cases.");
       return;
     }
     c = result;
@@ -330,6 +335,16 @@ document.addEventListener("click", async (ev) => {
           act,"Delete case","","register");
         $("dialog [type=submit]").className = "confirmRemove";
         break;
+      case "removeCase": {
+        const entry = cases.find(x => x.id === id && isDeleted(x));
+        if (!entry) break;
+        show("Permanently remove case?",sub(entry.title,code(entry)) +
+          "<p>This deletes the case, evidence, statements, reviews and history. You cannot restore them.</p>" +
+          field("Type " + code(entry) + " to confirm", "confirmation", "", "text", 'required autocomplete="off"'),
+          act,"Remove permanently",id,"register");
+        $("dialog [type=submit]").className = "confirmRemove";
+        break;
+      }
       case "restoreCase": {
         const entry = cases.find(x => x.id === id && isDeleted(x));
         if (entry) show("Restore case?",sub(entry.title,code(entry)),act,"Restore case",id,"overview");

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS account (
  id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL, password_hash TEXT NOT NULL,
  attempts INTEGER NOT NULL DEFAULT 0, retry_after INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS retired_cases (cid INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS cases (
  id INTEGER PRIMARY KEY, title TEXT NOT NULL, subject TEXT NOT NULL, incident TEXT NOT NULL,
  zone INTEGER, officer TEXT, reference TEXT, sample INTEGER DEFAULT 0, archived INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
@@ -191,6 +192,20 @@ def dossier(cid):
     c['audit']=rows("SELECT * FROM audit WHERE cid=? ORDER BY id DESC",cid)
     return c
 
+def remove_case(case):
+    cid=case['id']
+    expected=f"SK-{case['incident'][:4]}-{cid:03d}"
+    if field('confirmation')!=expected:
+        raise ValueError('Enter the exact case ID to confirm removal.')
+    # Keep only the retired number. The enclosing transaction rolls back on failure.
+    db().execute('INSERT INTO retired_cases(cid) VALUES(?)',(cid,))
+    for table in ('checks','events'):
+        db().execute(f'DELETE FROM {table} WHERE fid IN (SELECT id FROM files WHERE cid=?)',(cid,))
+    for table in ('reviews','claims','files','conclusions','audit'):
+        db().execute(f'DELETE FROM {table} WHERE cid=?',(cid,))
+    db().execute('DELETE FROM cases WHERE id=? AND archived=?',(cid,DELETED))
+
+
 def seed(extract):
     cid=insert_id("""INSERT INTO cases(title,subject,incident,zone,officer,reference,sample)
     VALUES('Harbour Road warehouse theft','Rohan Mehra','2026-12-18',330,'Ananya Rao','FIR 248/2026',1)""")
@@ -239,7 +254,7 @@ def register(app,extract):
     with app.app_context(),db():
         db().executescript(SCHEMA)
         db().execute("BEGIN IMMEDIATE")
-        if not rows("SELECT id FROM cases LIMIT 1"):seed(extract)
+        if not rows("SELECT id FROM cases UNION ALL SELECT cid FROM retired_cases LIMIT 1"):seed(extract)
 
     @app.errorhandler(ValueError)
     def bad(err):return jsonify(error=str(err)),400
@@ -265,7 +280,14 @@ def register(app,extract):
         zone=int(field('zone'))
         if not -720<=zone<=840: raise ValueError('Invalid time zone')
         with db():
-            cid=insert_id("INSERT INTO cases(title,subject,incident,zone,officer,reference) VALUES(?,?,?,?,?,?)",
+            # Existing SQLite installations can reuse a deleted highest row ID.
+            # PostgreSQL already has a sequence, so let it allocate the ID.
+            sql="INSERT INTO cases(title,subject,incident,zone,officer,reference) VALUES(?,?,?,?,?,?)"
+            if not current_app.config.get('POSTGRES_URL'):
+                sql="""INSERT INTO cases(id,title,subject,incident,zone,officer,reference)
+                       SELECT COALESCE(MAX(id),0)+1,?,?,?,?,?,?
+                       FROM (SELECT id FROM cases UNION ALL SELECT cid AS id FROM retired_cases)"""
+            cid=insert_id(sql,
               (field('title'),field('subject'),datetime.strptime(field('incident'),'%Y-%m-%d').date().isoformat(),zone,field('officer'),field('reference',False)))
             log(cid,field('officer'),'Case registered',field('title'))
         return dossier(cid),201
@@ -348,6 +370,11 @@ def register(app,extract):
             c=get('cases',cid)
             if int(field('revision'))!=c['revision']:
                 return jsonify(error='Case changed in another window. Reload before saving.'),409
+            if action == 'removeCase':
+                if c['archived'] != DELETED:
+                    raise ValueError('Only deleted cases can be removed.')
+                remove_case(c)
+                return jsonify(removed=cid)
             if c['archived'] == DELETED:
                 if action != 'restoreCase':
                     raise ValueError('Restore this case from Deleted cases first.')
