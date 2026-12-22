@@ -24,7 +24,7 @@ When a type is missing, the importer checks populated fields such as SSID, sende
 
 For the first 32 eligible unclassified descriptions per file, MiniLM compares wording with examples of calls, receipts, location fixes and Wi-Fi. Network connection phrases also have an explicit rule. Similarity suggestions require a cosine score of at least 0.56 and a margin of 0.12 over the second category. These are heuristic thresholds. A suggestion leaves the stored record type unchanged.
 
-Add evidence accepts mixed uploads. A JPEG with a readable camera capture time uses EXIF. Other JPEGs and PNGs go to OCR. Use Read screenshot or receipt to force OCR for a photo of a document. Review the text, place, amount and time before saving. Each image creates one contextual entry. Original bytes and unedited OCR are retained.
+See [Importing evidence](README.md#importing-evidence) for formats, supported timestamp sources and sampling limits. English and Hindi OCR runs on the first image or on selected video frames. Check the transcript against the original. Text found in a frame is contextual, even if it mentions a location.
 
 ## Dependencies and tests
 

@@ -1,13 +1,10 @@
 from flask import Flask, request, abort, jsonify, g
-from datetime import datetime, timezone, timedelta
 from dateutil.parser import parse
-from PIL import Image
 from sklearn.feature_extraction.text import TfidfVectorizer
-from email import policy
-from email.parser import BytesParser
-import os, re, io, csv, json, hashlib
+import os, re
 
 app = Flask(__name__,static_folder="public")
+app.config["MAX_FORM_PARTS"] = 128
 app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
 
 app.config["POSTGRES_URL"] = os.environ.get("DATABASE_URL")
@@ -77,6 +74,8 @@ def upload():
     try:
         f=request.files["file"]
         return jsonify(extract(f.filename,f.read(),int(request.form["zone"])))
+    except ValueError as err:
+        return jsonify(error=str(err)),400
     except Exception:
         return jsonify(error="Cannot read file. Check the format, dates and limit of 5,000 events per file."),400
 

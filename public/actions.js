@@ -31,6 +31,8 @@ async function mutate(action, body, dest) {
   if (target) body.set("revision", target.revision);
   const b = $("dialog [type=submit]");
   if (b) b.disabled = true;
+  const progress = $("dialog #progress");
+  if (progress && action==="import") progress.textContent = "Uploading and extracting records…";
   try {
     const result = await api(action === "new" ? "" : "/" + target.id + "/" + action, body);
     if (action === "deleteCase" || action === "removeCase") {
@@ -55,10 +57,11 @@ async function mutate(action, body, dest) {
         : action === "verify"
           ? c.audit[0].action
           : action === "import"
-            ? "Evidence added. Timeline updated."
+            ? (c.undated?.length ? "Evidence added. Check Details for undated records." : "Evidence added. Timeline updated.")
             : "Saved.",
     );
   } catch (err) {
+    if (progress) progress.textContent = "";
     if (modal.open) $(".error").textContent = err.message;
     else toast(err.message);
   } finally {
@@ -110,7 +113,12 @@ function attribution(f = {}) {
 function uploader() {
   show(
     "Import evidence",
-    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CSV, Timeline JSON, TXT, EML, PNG or JPEG · 12 MB</small><input type="file" name="files" multiple required accept=".csv,.json,.txt,.jpg,.jpeg,.png,.eml"></label><div id="imageReview" hidden></div>
+    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CSV, JSON, TXT, SMS XML · EML, MSG, MBOX<br>JPG, JPEG, PNG, WebP, BMP, TIFF<br>MP4, MOV, AVI, MKV, WebM · 12 MB total</small><input type="file" name="files" multiple required accept=".csv,.json,.txt,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.eml,.msg,.mbox,.xml,.mp4,.mov,.avi,.mkv,.webm"></label>
+ <fieldset id="clipOptions" hidden disabled>
+ <label>Sample every (seconds)<input name="frameInterval" type="number" min="1" max="120" step="1" value="5" required></label>
+ <label>Video start · ${timezone(c.zone)} (optional)<input name="videoStart" type="datetime-local" step="1"></label>
+ <small>One clip up to 1080p, 120 seconds and 12 samples. Without a start, frames use the creation tag if available or stay outside the timeline. OCR only, no audio.</small>
+ </fieldset><small id="progress" role="status"></small><div id="imageReview" hidden></div>
  ${btn("scan","Read screenshot or receipt","scan-line","wide")}
  ${attribution()}<p>Link verified devices only. Default time zone: ${timezone(c.zone)}.</p>
  <details><summary>Formats and sample rows</summary><pre>timestamp,type,location,detail
@@ -131,6 +139,33 @@ ${c.incident} 20:31,Outgoing call,,42 s</pre>For maps, include latitude and long
     input.onchange();
   };
 }
+function recordText(e) {
+  return [e.content, e.source, e.ref, e.metadata && JSON.stringify(e.metadata)].filter(Boolean).join(" ");
+}
+function extractedFields(e) {
+  if (!e.metadata) return "";
+  function format(value) {
+    if (Array.isArray(value)) return value.map(format).join("\n");
+    if (value && typeof value === "object")
+      return Object.entries(value).map(([k,v]) => k+" · "+format(v)).join("\n");
+    return String(value ?? "");
+  }
+  const fields = Object.entries(e.metadata).filter(([,v]) => format(v));
+  return '<dl class="briefList extracted">' + fields.map(([k,v]) =>
+    "<dt>"+h(k)+"</dt><dd>"+h(format(v))+"</dd>").join("") + "</dl>" +
+    (e.content ? "<h3>"+(e.type==="Email" ? "Message body" : "Frame or image OCR")+"</h3><pre>"+h(e.content)+"</pre>" : "") +
+    (e.truncated ? "<small>Excerpt only. Download the original for the complete body.</small>" : "");
+}
+function inspectUndated(id) {
+  const e = c.undated.find(x => x.id === id);
+  if (!e) return;
+  show("Source inspection", "<h3>"+h(e.detail)+"</h3>"+
+    '<p>No usable absolute time. Excluded from timeline comparisons.</p>'+
+    (e.failed ? "<p>Hash mismatch</p>" : "")+
+    btn("file:"+e.fid,h(file(e.fid).name+" · "+e.ref),"file-text","text")+
+    "<small>"+h(e.original)+"</small>"+extractedFields(e)+
+    (e.ocr ? "<h3>Unedited OCR</h3>" : "")+(!e.content ? "<pre>"+h(e.raw)+"</pre>" : ""));
+}
 function inspectEvent(e) {
   const f = file(e.fid);
   show(
@@ -139,7 +174,7 @@ function inspectEvent(e) {
  <p>${h(e.location || e.type)} · ${h(f.device)} · ${e.linked ? "Linked" : "Unlinked"}</p>
  ${e.ocr ? '<p>Reviewed transcription' + (e.amount ? ' · Amount ' + h(e.amount) : '') + '</p>' : ''}
  ${(e.mapPlace||e.lat!=null)&&!e.failed?btn("mapFile:"+e.id,"View map","map","text"):""}${sourceFacts(e)}<small>Recorded · ${h(e.original)}<br>Corrected · ${stamp(e.stamp)} ${timezone(c.zone)} (${f.correction} s)</small>
- ${leadNotes(e)}<hr><div class="cap">Original record</div>${btn("file:" + f.id, h(f.name + " · " + e.ref), "file-text", "text")}${e.ocr ? '<h3>Unedited OCR</h3>' : ''}<pre>${h(e.raw)}</pre>
+ ${extractedFields(e)}${leadNotes(e)}<hr><div class="cap">Source record</div>${btn("file:" + f.id, h(f.name + " · " + e.ref), "file-text", "text")}${e.ocr ? '<h3>Unedited OCR</h3>' : ''}${e.content ? "" : "<pre>"+h(e.raw)+"</pre>"}
  ${claims()
    .map(
      (a) =>
@@ -200,10 +235,11 @@ function search() {
   const arr = [
     ...c.claims.map((a) => ["detail:" + a.id, a.body, "quote"]),
     ...c.files.map((f) => ["file:" + f.id, f.name, "files"]),
+    ...(c.undated || []).map(e => ["undated:"+e.id, "No time · "+e.detail, "file-text", recordText(e)]),
     ...c.events.map((e) => [
       "event:" + e.id,
       time(e.stamp) + " · " + e.detail + " " + e.location,
-      kindIcon(e),
+      kindIcon(e), recordText(e),
     ]),
   ];
   const input = $("#find");
@@ -214,7 +250,7 @@ function search() {
     const caseLinks = hits.slice(0,40).map(x =>
       btn("open:" + x.id, "<span>" + sub(x.title, [code(x), x.reference, x.subject, x.archived ? "Archived" : ""].filter(Boolean).join(" · ")) + "</span>", "folder-open", "match")
     ).join("");
-    const evidence = query ? arr.filter(t => searchKey(t[1]).includes(query))
+    const evidence = query ? arr.filter(t => searchKey(t[1]+" "+(t[3]||"")).includes(query))
       .slice(0,40).map(([act,t,i]) => btn(act,h(t),i,"match")).join("") : "";
     $("#matches").innerHTML =
       ((caseLinks ? '<div class="cap">Cases</div>' + caseLinks : "") +
@@ -380,6 +416,7 @@ document.addEventListener("click", async (ev) => {
       case "detail":
         inspectClaim(claim(id));
         break;
+      case "undated": inspectUndated(id); break;
       case "event":
         inspectEvent(eventAt(id));
         break;

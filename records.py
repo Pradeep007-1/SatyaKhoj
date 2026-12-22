@@ -1,7 +1,8 @@
 """Shared case store and reproducible comparisons. All writes run under a case revision lock."""
-import io, os, json, sqlite3, hashlib, csv
+import io, os, json, sqlite3, hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from messages import EvidenceError
 from flask import request, g, jsonify, send_file, abort, current_app
 
 # Case lifecycle. Other tables use archived as a binary flag.
@@ -72,9 +73,53 @@ def log(cid,actor,action,detail):
 def save_file(extract,c,name,data,device,linked):
     try:
         parsed=extract(name,data,c['zone'])
-    except Exception as e:
-        raise ValueError(f"{name} has no readable dated records, uses an unsupported format or exceeds 5,000 records.") from e
+    except EvidenceError as e:
+        raise ValueError(f"{name}: {e}") from e
     return store_file(c,name,data,device,linked,parsed)
+
+class DuplicateEvidence(ValueError):
+    pass
+
+
+def prepare_import(case, uploads, form, extract):
+    """Parse outside the write lock. Recheck the revision before committing the batch."""
+    from media import IMAGES, VIDEOS, suffix
+    from investigate import image_record
+    if not 1 <= len(uploads) <= 16:
+        raise ValueError('Choose 1–16 files per upload.')
+    results = []
+    seen = {f['sha'] for f in rows('SELECT sha FROM files WHERE cid=?',case['id'])}
+    db().commit()
+    count = images = videos = size = 0
+    for index, upload in enumerate(uploads):
+        name = upload.filename
+        ext = suffix(name)
+        images += ext in IMAGES
+        videos += ext in VIDEOS
+        if images > 6 or videos > 1:
+            raise ValueError('Import up to six images and one video at a time.')
+        data = upload.read(12*1024**2+1)
+        sha = hashlib.sha256(data).hexdigest()
+        if sha in seen:
+            raise DuplicateEvidence('Duplicate evidence. The entire import was cancelled.')
+        seen.add(sha)
+        prefix = f'image{index}_'
+        try:
+            if prefix+'digest' in form:
+                fields = {k[len(prefix):]:v for k,v in form.items() if k.startswith(prefix)}
+                parsed = image_record(name,data,fields)
+            else:
+                parsed = extract(name,data,case['zone'],interval=form.get('frameInterval','5'),
+                                 video_start=form.get('videoStart',''))
+        except EvidenceError as exc:
+            raise ValueError(f'{name}: {exc}') from exc
+        count += len(parsed['events'])
+        size += len(json.dumps(parsed,ensure_ascii=False).encode())
+        if count > 5000 or size > 10*1024**2:
+            raise ValueError('Split the upload. Limit 5,000 records or 10 MB of extracted data per batch.')
+        results.append((name,data,parsed,prefix+'digest' in form))
+    return results
+
 
 def store_file(c,name,data,device,linked,parsed):
     fid=insert_id("""INSERT INTO files(cid,name,sha,content,device,linked,skipped)
@@ -151,13 +196,18 @@ def dossier(cid):
             if not f['verified']:failed.add(f['id'])
     claims=c['claims']=rows("SELECT * FROM claims WHERE cid=? ORDER BY id",cid)
     events=c['events']=[]
+    undated=c['undated']=[]
     for r in rows("""SELECT events.id,fid,linked,correction,data FROM events JOIN files ON fid=files.id
                      WHERE files.cid=? AND files.archived=0""",cid):
         r.update(json.loads(r.pop('data')))
         if 'source' not in r:
             enrich(r)
             r['source']=r['detail'].split(': ',1)[0] if r['type']=='Message' and ': ' in r['detail'] else ''
-        r['stamp']=(datetime.fromisoformat(r['time'])+timedelta(seconds=r['correction'])).isoformat(timespec='seconds')
+        if r['time'] is None:
+            r['failed']=r['fid'] in failed
+            undated.append(r)
+            continue
+        r['stamp']=(datetime.fromisoformat(r['time'])+timedelta(seconds=r['correction'])).isoformat(timespec='milliseconds' if '.' in r['time'] else 'seconds')
         if r['fid'] in failed:r['failed']=True
         if r.get('lat') is not None and not r.get('derived') and r['type'].lower() in ('gps','location'):
             named=city(r['location'])
@@ -298,13 +348,7 @@ def register(app,extract):
         if 'image' not in request.files:raise ValueError("Choose an image.")
         upload=request.files['image']
         data=upload.read()
-        if request.form.get('auto')=='1' and upload.filename.lower().endswith(('.jpg','.jpeg')):
-            try:
-                parsed=extract(upload.filename,data,get('cases',cid)['zone'])
-                return dict(photo=True,stamp=parsed['events'][0]['time'])
-            except (ValueError,OSError,SyntaxError):
-                pass
-        return scan(data)
+        return scan(data,upload.filename,request.form.get('auto')=='1',get('cases',cid)['zone'])
 
     @app.get('/api/cases/<int:cid>/signals')
     def signals(cid):
@@ -324,11 +368,21 @@ def register(app,extract):
 
     @app.post('/api/cases/<int:cid>/<action>')
     def change(cid,action):
+        if action=='import':
+            current=get('cases',cid)
+            if current['archived'] or rows('SELECT cid FROM conclusions WHERE cid=?',cid):
+                raise ValueError('Reopen the case before importing evidence.')
+            if int(field('revision'))!=current['revision']:
+                return jsonify(error='Case changed. Reload before importing.'),409
+            try:
+                prepared=prepare_import(current,request.files.getlist('files'),request.form,extract)
+            except DuplicateEvidence:
+                return duplicate(None)
         if action=='transcribe':
             from investigate import image_record
             if 'image' not in request.files:raise ValueError("Choose an image.")
             upload=request.files['image']
-            name=upload.filename.replace(chr(92),'/').split('/')[-1]
+            name=upload.filename
             data=upload.read()
             parsed=image_record(name,data,request.form)
         with db():
@@ -409,23 +463,12 @@ def register(app,extract):
                 store_file(c,name,data,field('device',False) or name,int(field('linked')=='1'),parsed)
                 log(cid,actor,'Image transcription confirmed',name)
             elif action=='import':
-                uploads=request.files.getlist('files')
-                if not uploads:raise ValueError('Select a file.')
-                for index,upload in enumerate(uploads):
-                    name=upload.filename.replace('\\','/').split('/')[-1]
+                for name,data,parsed,reviewed in prepared:
                     device=field('device',False) or name
-                    prefix=f'image{index}_'
-                    linked=int(field('linked')=='1')
-                    if prefix+'digest' in request.form:
-                        from investigate import image_record
-                        form={key[len(prefix):]:value for key,value in request.form.items() if key.startswith(prefix)}
-                        data=upload.read()
-                        parsed=image_record(name,data,form)
-                        fid,total=store_file(c,name,data,device,linked,parsed)
+                    fid,total=store_file(c,name,data,device,int(field('linked')=='1'),parsed)
+                    if reviewed:
                         log(cid,actor,'Image transcription confirmed',name)
-                    else:
-                        fid,total=save_file(extract,c,name,upload.read(),device,linked)
-                    log(cid,actor,'Evidence registered',f'{name} · {total} events · '+device)
+                    log(cid,actor,'Evidence registered',f'{name} · {total} records · '+device)
             elif action in ('verifyAll','verify'):
                 scope='cid=? AND archived=0' if action=='verifyAll' else 'cid=? AND id=?'
                 args=(cid,) if action=='verifyAll' else (cid,int(field('id')))
@@ -473,7 +516,7 @@ def register(app,extract):
                     db().execute("UPDATE claims SET archived=1-archived WHERE id=?",(a['id'],))
                     log(cid,actor,'Statement restored' if a['archived'] else 'Statement archived',a['body'])
             else:abort(404)
-            if action in ('clock','import','toggleFile','attribute'):
+            if action in ('clock','import','transcribe','toggleFile','attribute'):
                 db().execute("UPDATE reviews SET valid=0 WHERE cid=?",(cid,))
             result=dossier(cid)
         return result

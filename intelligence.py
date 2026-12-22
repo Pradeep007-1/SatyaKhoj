@@ -1,6 +1,6 @@
 """Offline semantic retrieval and claim triage. Neural outputs never modify assessments."""
 import re
-import sys, os
+import os
 import language
 import threading
 from datetime import datetime, timedelta
@@ -155,7 +155,7 @@ def split_claims(text, incident):
     return drafts
 
 def doc(e):
-    return ' '.join([e['type'],e['location'],e.get('locality',''),e.get('region',''),e['detail']])[:600]
+    return ' '.join([e['type'],e['location'],e.get('locality',''),e.get('region',''),e['detail'],e.get('content',''),e.get('source',''),e.get('metadata',{}).get('Receiver','')])[:600]
 
 def search_case(c,q):
     if not q.strip():return []
@@ -168,6 +168,7 @@ def search_case(c,q):
 def text_sender(e):
     if e['type'].casefold()=='message' and e.get('source') and e['source']!=e['type']:
         return e['source'].strip().casefold()
+    if e.get('metadata'):return ''
     if e['type'].casefold()=='message' and ': ' in e['detail']:
         return e['detail'].split(': ',1)[0].strip().casefold()
     return ''
@@ -252,6 +253,8 @@ def time_conflict(s,e,a):
 
 
 def _classify(e,text,a,matching):
+    if e.get('metadata',{}).get('Direction') in ('failed','draft','outbox','queued'):
+        return 'Check delivery'
     sender=text_sender(e)
     if sender and sender not in matching:return 'Other speaker'
     s=' '.join(text.casefold().replace('’',"'").split())

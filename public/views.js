@@ -99,7 +99,7 @@ function vault() {
                       dateSpan(f.brief),
                     )
                   : "—",
-                f.total +
+                f.total + ((c.undated || []).some(e=>e.fid===f.id) ? " · Undated records" : "") +
                   (JSON.parse(f.skipped)[0]
                     ? " · " + JSON.parse(f.skipped)[0] + " skipped"
                     : ""),
@@ -109,7 +109,7 @@ function vault() {
           )
         : blank(
             "No evidence yet",
-            "Upload dated CSV, JSON, WhatsApp, email or JPEG files.",
+            "Add records, messages, email, images or short video clips.",
             upload(),
           )) +
       "</section>",
@@ -203,7 +203,7 @@ function filterRows() {
         (!label || label === result(e, claimFilter)) &&
         (!day || e.stamp.startsWith(day)) &&
         match([
-          e.detail,
+          e.detail, recordText(e),
           e.location,
           e.region,
           e.locality,

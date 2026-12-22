@@ -81,6 +81,7 @@ function inspectFile(f) {
   const [n, skipped] = JSON.parse(f.skipped),
     b = f.brief;
   const rows = c.events.filter((e) => e.fid === f.id);
+  const undated = (c.undated || []).filter(e=>e.fid===f.id);
   const gps = points().find((e) => e.fid === f.id);
   const entries = [
     [
@@ -90,7 +91,7 @@ function inspectFile(f) {
         .join(" · ") || f.name,
     ],
     ["Map", [b?.pins ? b.pins + " coordinate records" : "",rows.some(e=>e.mapPlace)? rows.filter(e=>e.mapPlace).length+" approximate":"",rows.some(e=>e.mapIssue)?"Some names unresolved":""].filter(Boolean).join(" · ")],
-    ["Records", f.total + " · " + (b?.types.join(", ") || "Archived")],
+    ["Records", f.total + " · " + (b?.types.join(", ") || (f.archived ? "Archived" : "Undated"))],
     ["Date", b ? dateSpan(b) : ""],
     [
       "Time",
@@ -117,6 +118,7 @@ function inspectFile(f) {
    .filter((x) => x[1])
    .map(([label, t]) => "<dt>" + label + "</dt><dd>" + h(t) + "</dd>")
    .join("")}</dl>
+ ${undated.length ? '<details open><summary>Outside timeline · '+undated.length+'</summary><small>Missing or invalid date and time. Search with Ctrl+K.</small>'+undated.slice(0,50).map(e=>btn("undated:"+e.id,h(e.ref+" · "+e.detail.slice(0,100)),"file-search","wide")).join("")+(undated.length>50?"<small>Showing first 50</small>":"")+"</details>" : ""}
  ${highlight ? '<div class="keyrecord">' + badge(result(highlight)) + btn("event:" + highlight.id, h(time(highlight.stamp) + " · " + (highlight.mentioned ? highlight.detail : highlight.location || highlight.detail) + " · " + highlight.ref), "arrow-up-right", "text") + "</div>" : ""}
  <div class="row wrap">${gps ? btn("mapFile:" + gps.id, "View map", "map", "primary") : ""}
  <a class="button" download href="/api/cases/${c.id}/original/${f.id}">${icon("download")}Download</a>

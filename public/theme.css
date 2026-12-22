@@ -1541,3 +1541,6 @@ summary.bar { cursor: pointer; font-weight: 600; }
 footer .removeCase { margin-right: auto; color: var(--red); }
 footer .confirmRemove { color: white; background: var(--red); border-color: var(--red); }
 dialog footer { flex-wrap: wrap; }
+
+.extracted dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+#clipOptions[hidden] { display: none; }

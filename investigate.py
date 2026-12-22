@@ -6,24 +6,46 @@ from PIL import Image, ImageOps
 from dateutil.parser import parse
 
 ocr_lock=threading.Lock()
-def scan(data):
-    import tesserocr
+def read_text(image):
     try:
-        with Image.open(io.BytesIO(data),formats=['PNG','JPEG']) as image:
-            w,h=image.size
-            if w*h>18000000 or max(w,h)>12000: raise ValueError()
-            page=ImageOps.exif_transpose(image).convert('RGBA')
-            bg=Image.new('RGB',page.size,'white')
-            bg.paste(page,mask=page.getchannel('A'))
-            page=ImageOps.autocontrast(bg.convert('L'))
-            if w<900 and max(w,h)<1600:page=page.resize((2*page.width,2*page.height))
-            if page.resize((1,1)).getpixel((0,0))<100:page=ImageOps.invert(page)
-    except Exception as err:
-        raise ValueError('Use a readable PNG or JPEG under 18 megapixels.') from err
-    with ocr_lock,tesserocr.PyTessBaseAPI(path=str(Path(__file__).parent/'models'),lang='eng+hin',psm=tesserocr.PSM.SINGLE_BLOCK) as engine:
-        engine.SetImage(page)
-        text=engine.GetUTF8Text().strip()[:4000]
-    if not text:raise ValueError('No text found. Try a clearer crop.')
+        import tesserocr
+    except ImportError as err:
+        raise ValueError('OCR is unavailable. Check the Tesseract installation.') from err
+    rgba=image.convert('RGBA')
+    bg=Image.new('RGB',rgba.size,'white')
+    bg.paste(rgba,mask=rgba.getchannel('A'))
+    page=ImageOps.autocontrast(bg.convert('L'))
+    if page.width<900 and max(page.size)<1600:
+        page=page.resize((2*page.width,2*page.height))
+    if page.resize((1,1)).getpixel((0,0))<100:
+        page=ImageOps.invert(page)
+    try:
+        with ocr_lock,tesserocr.PyTessBaseAPI(path=str(Path(__file__).parent/'models'),lang='eng+hin',psm=tesserocr.PSM.SINGLE_BLOCK) as engine:
+            engine.SetImage(page)
+            return (engine.GetUTF8Text() or '').strip()[:4000]
+    except (RuntimeError, OSError) as err:
+        raise ValueError('OCR failed. Check the image and English and Hindi language data.') from err
+
+
+def scan(data, name=None, auto=False, offset=330):
+    from media import inspect_image
+    from ingest import parse_time
+    from datetime import timezone, timedelta
+    import base64
+    page,meta,lat,lon=inspect_image(data,name)
+    capture=meta.get('DateTimeOriginal','')
+    if auto and capture:
+        try:
+            stamp=parse_time(capture.replace(':','-',2)+meta.get('OffsetTimeOriginal',''),timezone(timedelta(minutes=offset)))
+            return dict(photo=True,stamp=stamp.isoformat(timespec='seconds'),metadata=meta)
+        except Exception:
+            pass
+    text=read_text(page)
+    preview=io.BytesIO()
+    page.convert('RGB').save(preview,'JPEG',quality=78)
+    if not text:
+        if auto:return dict(photo=True,stamp='',metadata=meta)
+        raise ValueError('No text found. Use Import evidence to retain the image without text.')
     day=re.search(r'\b(?:\d{4}[-/.]\d\d?[-/.]\d\d?|\d\d?[-/. ](?:\d\d?|[a-z]{3,9})[-/. ]\d{4})\b',text,re.I)
     tm=re.search(r'\b\d{1,2}:\d{2}(?::\d\d)?(?:[ ]?[AP]M)?\b',text,re.I)
     stamp=''
@@ -32,23 +54,30 @@ def scan(data):
         except ValueError:pass
     place=re.search(r'^(?:location|branch|city|address|place)\s*[:\-]\s*(.+)$',text,re.I|re.M)
     amount=re.search(r'(?:grand\s+total|total|amount paid|payable)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)',text,re.I)
-    return dict(text=text,stamp=stamp,place=place[1].strip() if place else '',amount=amount[1] if amount else '',sha=hashlib.sha256(data).hexdigest())
+    return dict(text=text,stamp=stamp,metadata=meta,lat=lat,lon=lon,
+                preview='data:image/jpeg;base64,'+base64.b64encode(preview.getvalue()).decode(),
+                place=place[1].strip() if place else '',amount=amount[1] if amount else '',sha=hashlib.sha256(data).hexdigest())
 
 def image_record(name,data,form):
-    if not name.lower().endswith(('.png','.jpg','.jpeg')):raise ValueError('Choose a JPEG or PNG.')
-    read=scan(data)
+    read=scan(data,name)
     if form.get('digest')!=read['sha']:raise ValueError('Image changed. Read it again.')
-    try:t=datetime.fromisoformat(form['stamp'])
+    try:t=datetime.fromisoformat(form['stamp']) if form.get('stamp') else None
     except (KeyError,ValueError):raise ValueError('Confirm the date and time.')
-    if t.tzinfo:raise ValueError('Use the case time zone.')
+    if t and not 2<=t.year<=9998:raise ValueError('Invalid capture year.')
+    if t and t.tzinfo:raise ValueError('Use the case time zone.')
     kind=form.get('category')
     if kind not in ('Receipt','Record'):raise ValueError('Select an image type.')
     body=form.get('transcript','').strip()
     if not body or len(body)>4000:raise ValueError('Confirm the text (up to 4,000 characters).')
     amount=form.get('amount','').strip()[:40] if kind=='Receipt' else ''
-    e=dict(time=t.isoformat(timespec='seconds'),original=read['stamp'] or 'Time supplied by reviewer',
-           type=kind,detail=body,location=form.get('place','').strip()[:160],lat=None,lon=None,
+    e=dict(time=t.isoformat(timespec='seconds') if t else None,
+           original=read['stamp'] or ('Time supplied by reviewer' if t else 'No timestamp'),
+           type=kind,detail=body,location=form.get('place','').strip()[:160],lat=read['lat'],lon=read['lon'],
+           metadata=dict(read['metadata'],Method='OCR and reviewer input',Timeline='Reviewer supplied or confirmed' if t else 'Undated'),
            source=name,ref='Image 1 · OCR',raw=read['text'],ocr=True,amount=amount,mentioned=True)
+    from ingest import recognize, enrich
+    enrich(e)
+    recognize([(e,body)])
     return dict(sha=read['sha'],events=[e],skip=0,errors=[])
 
 def ask(case,question):

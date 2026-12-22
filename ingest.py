@@ -3,10 +3,8 @@ import os, csv, io, json, hashlib, math, re, warnings, threading
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from functools import lru_cache
-from email import policy
-from email.parser import BytesParser
+from messages import EvidenceError, android, chat, mail_rows
 from dateutil.parser import parse, UnknownTimezoneWarning
-from PIL import Image
 from scipy.spatial import cKDTree
 import numpy as np
 
@@ -104,10 +102,11 @@ def recognize(items):
                     e['mentioned']=True
 
 def parse_time(value,zone):
+    if len(str(value))>128:raise ValueError()
     clean=str(value).strip().replace('\u202f',' ').replace('\u200e','')
     if re.fullmatch(r'\d{10}|\d{13}',clean):
         return datetime.fromtimestamp(int(clean)/(1000 if len(clean)==13 else 1),zone).replace(tzinfo=None)
-    if not re.search(r'\d{1,4}[-/:.]\d{1,2}[-/:.]\d{1,4}|\d+ [a-zA-Z]+ \d{4}',clean) or not re.search(r'\d:\d\d',clean):raise ValueError()
+    if not re.search(r'\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d+ [a-zA-Z]+ \d{4}',clean) or not re.search(r'\d:\d\d',clean):raise ValueError()
     with warnings.catch_warnings():
         warnings.simplefilter('error',UnknownTimezoneWarning)
         t=parse(clean,dayfirst=not bool(re.match(r'^\d{4}[-/]',clean)),tzinfos={'IST':19800})
@@ -124,7 +123,7 @@ def google_rows(obj):
     if not isinstance(obj,(dict,list)):raise ValueError()
     path='$'
     if isinstance(obj,dict):
-        key=next((k for k in ('locations','timelineObjects','semanticSegments','rawSignals','features','records') if isinstance(obj.get(k),list)),None)
+        key=next((k for k in ('locations','timelineObjects','semanticSegments','rawSignals','features','records','messages','sms') if isinstance(obj.get(k),list)),None)
         if not key:raise ValueError()
         path+='.'+key
         obj=obj[key]
@@ -220,18 +219,70 @@ def suggest_types(events):
                 e['suggestedType']=tuple(EXAMPLES)[best]
 
 
-def extract(name,data,offset):
-    zone=timezone(timedelta(minutes=offset))
-    events,errors,prose=[],[],[]
-    ext=name.lower().split('.')[-1]
-    def add(r,ref,raw):
-        if len(events)>=5000:raise ValueError('Too many rows')
+def extract(name, data, offset, *, interval=5, video_start=''):
+    if not data or len(data) > 12*1024**2:
+        raise EvidenceError('Choose a nonempty file under 12 MB.')
+    from media import suffix
+    ext=suffix(name)
+    try:
+        parsed = _extract(name, data, offset, interval, video_start, ext)
+        if len(json.dumps(parsed, ensure_ascii=False, allow_nan=False).encode()) > 10*1024**2:
+            raise EvidenceError('Too many extracted details. Split the export.')
+        return parsed
+    except EvidenceError:
+        raise
+    except Exception as err:
+        raise EvidenceError('Unreadable or malformed evidence. Check file contents, dates and encoding.') from err
+
+
+def _extract(name, data, offset, interval, video_start, ext):
+    zone = timezone(timedelta(minutes=offset))
+    events, errors, prose = [], [], []
+    from media import IMAGES, VIDEOS, photo_record, video_records
+    if ext in VIDEOS or ext in IMAGES:
+        if ext in VIDEOS:
+            events = video_records(ext, data, interval, video_start, zone)
+        else:
+            events = [photo_record(name, data, zone)]
+        for event in events:
+            enrich(event)
+            if event.get('content'):
+                prose.append((event, event['content']))
+
+    def add(r,ref,raw, *, mail=False, sms=False):
+        if len(events)+len(errors)>=5000:
+            raise EvidenceError('Split the file into at most 5,000 records.')
+        if not r or not isinstance(r,dict):
+            errors.append(ref)
+            return
         try:
             row={re.sub(r'[ _-]', '', str(k).strip().lower()):v for k,v in r.items()}
+            if len(row)!=len(r) or None in r or any(isinstance(x,(dict,list)) for k,x in row.items()
+                                                   if k in ('type','sender','body','message','detail','timestamp','location')):
+                raise ValueError()
             def first(*keys):
                 return next((row[k] for k in keys if row.get(k) not in ('',None)),None)
-            stamp=first('timestamp','timestampms','datetime','recordedat','starttime','utc','transactiontime','connectedat','calltime') or (str(row.get('date',''))+' '+str(row.get('time',''))).strip()
-            t=parse_time(stamp,zone)
+            info = chat(row, 'Android SMS Backup' if sms else ext.upper()+' message') if ext in ('csv','json','xml') else None
+            if sms and not info:
+                raise ValueError()
+            recognized={'type','category','eventtype','calltype','sender','message','body','merchant',
+                        'source','text','detail','subject','description','ssid','bssid','wifissid',
+                        'accesspoint','phone','number','phonenumber','caller','callee','amount',
+                        'vendor','invoice','receiptno','shop','store','invoiceno','location','city',
+                        'placename','place','address','lat','latitude','latitudee7','direction','device'}
+            if not info and not any(row[k] not in (None,'') for k in recognized.intersection(row)):
+                raise ValueError()
+            stamp=first('timestamp','timestampms','datetime','recordedat','starttime','utc','transactiontime','connectedat','calltime','sentat','datems','dateutc','datesent') or (str(row.get('date',''))+' '+str(row.get('time',''))).strip()
+            if row.get('date') and not first('timestamp','timestampms','datetime'):
+                stamp=(str(row['date'])+' '+str(row.get('time') or '')).strip()
+            try:
+                t=parse_time(stamp,zone)
+                if not 2 <= t.year <= 9998:
+                    raise ValueError()
+            except (ValueError,TypeError,OverflowError,OSError,UnknownTimezoneWarning):
+                if not (mail or info):
+                    raise
+                t=None
             loc=str(first('location','place','address','city','placename') or '').strip()
             lat,lon=first('lat','latitude'),first('lon','lng','longitude')
             if 'latitudee7' in row:lat,lon=float(row['latitudee7'])/1e7,float(row['longitudee7'])/1e7
@@ -245,7 +296,19 @@ def extract(name,data,offset):
             if typ.casefold()=='wifi':typ='Wi-Fi'
             source=str(first('sender','from','author','device','source','provider','ssid','wifissid','bssid','accesspoint','platform','merchant','vendor','shop','store','caller','phone','number','phonenumber') or '').strip()
             detail=str(first('detail','message','messagetext','description','text','subject') or typ)
-            e=dict(time=t.isoformat(timespec='seconds'),original=str(stamp),location=loc,type=typ,detail=detail,ref=ref,raw=raw,lat=lat,lon=lon,source=source)
+            if info:
+                attrs,detail=info
+                typ,source='Message',attrs.get('Sender','')
+                loc=str(first('location','city','place') or '')
+                if not explicit and basis!='sender and message':
+                    basis='message body and participant'
+            e=dict(time=t.isoformat(timespec='milliseconds' if t.microsecond else 'seconds') if t else None,original=str(stamp),location=loc,type=typ,detail=detail,ref=ref,raw=raw,lat=lat,lon=lon,source=source)
+            if mail:
+                e.update(metadata=r['metadata'],content=r['content'],truncated=r['truncated'])
+            elif info:
+                e['metadata']=attrs
+            elif ext=='txt':
+                e['metadata']={'Method':'Timestamped chat','Sender':source}
             if basis:e['inferredFrom']=basis
             if not explicit and not inferred and lat is None and first('source') and typ.casefold() in ('wifi','wi-fi','location','gps','outgoing call'):
                 e['inferredFrom']='source field'
@@ -261,50 +324,57 @@ def extract(name,data,offset):
                 if math.isfinite(accuracy) and accuracy>=0:e['accuracy']=accuracy
             enrich(e)
             if typ.lower() in ('gps','location') and (not e['location'] or (lat is not None or lon is not None) and e['lat'] is None):raise ValueError()
-            if typ.lower() in ('email','message','receipt','record') and detail!=typ:
-                prose.append((e,str(row.get('content') or detail)))
+            if typ.lower() in ('email','message','receipt','record') and (detail!=typ or mail):
+                prose.append((e,str(detail+' '+row['content'] if mail else detail)))
             events.append(e)
         except (ValueError,TypeError,OverflowError,OSError,KeyError,UnknownTimezoneWarning):errors.append(ref)
-    if ext in ('jpeg','jpg'):
-        with Image.open(io.BytesIO(data)) as im:
-            meta=im.getexif()
-            tags=meta.get_ifd(34665)
-            stamp=tags.get(36867,'')
-            gps=meta.get_ifd(34853)
-            def dms(k):
-                deg,m,s=map(float,gps[k])
-                return (deg+m/60+s/3600)*(-1 if gps[k-1] in ['S','W',b'S',b'W'] else 1)
-            lat,lon=None,None
-            if all(k in gps for k in (1,2,3,4)):lat,lon=dms(2),dms(4)
-            add(dict(timestamp=stamp.replace(':','-',2)+tags.get(36881,''),type='Photo',detail='Photo captured',source=meta.get(272,''),lat=lat,lon=lon),'EXIF 36867',str(stamp))
-    elif ext=='eml':
-        msg=BytesParser(policy=policy.default).parsebytes(data)
-        part=msg.get_body(preferencelist=('plain',))
-        subject=str(msg['Subject'] or 'Email')
-        content=subject+'\n'+(part.get_content()[:500] if part else '')
-        add(dict(timestamp=str(msg['Date']),type='Email',source=str(msg['From'] or ''),detail=subject,content=content),'Date header',str(msg['Date'])+'\n'+content)
+    if ext in ('eml','msg','mbox'):
+        for row,ref in mail_rows(ext,data):
+            add(row,ref, (row['detail']+'\n'+row['content']) if row else '',mail=True)
+    elif ext=='xml':
+        for row,ref in android(data):
+            add(row,ref,json.dumps(row,ensure_ascii=False),sms=True)
     elif ext in ('csv','json','txt'):
-        text=data.decode('utf-8-sig')
+        text=data.decode('utf-16' if data.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig')
+        if '\0' in text or text.count('\n')+text.count('\r')>100000:
+            raise EvidenceError('Invalid text or too many lines.')
         lines=text.splitlines()
         if ext=='csv':
             reader=csv.DictReader(io.StringIO(text,newline=''),strict=True)
-            if not reader.fieldnames:raise ValueError()
+            if not reader.fieldnames or any(not k.strip() for k in reader.fieldnames) or len(reader.fieldnames)>128 or len(set(reader.fieldnames))!=len(reader.fieldnames):
+                raise EvidenceError('Check the CSV header for missing or duplicate fields.')
             last=reader.line_num
             for row in reader:
                 while last<len(lines) and not lines[last].strip():last+=1
                 add(row,'Line '+str(last+1),'\n'.join(lines[last:reader.line_num]))
                 last=reader.line_num
         elif ext=='json':
-            for row,ref,original in google_rows(json.loads(text)):
+            def unique(pairs):
+                if len(dict(pairs)) != len(pairs):
+                    raise EvidenceError('Duplicate JSON keys are ambiguous.')
+                return dict(pairs)
+            if text.count('{')+text.count('[')>50000 or text.count(',')>300000:
+                raise EvidenceError('JSON is too complex. Split the export.')
+            obj=json.loads(text,object_pairs_hook=unique)
+            for row,ref,original in google_rows(obj):
+                if ref.startswith(('$.messages[','$.sms[')) and isinstance(row,dict):
+                    fields={re.sub(r'[ _-]', '', k.lower()):v for k,v in row.items()}
+                    if not chat(fields,'JSON'):
+                        add(None,ref,'')
+                        continue
                 add(row,ref,json.dumps(original,ensure_ascii=False)[:4000])
         else:
             for i,line in enumerate(lines,1):
                 if not line.strip():continue
                 ref=f'Line {i}'
-                m=re.match(r'^\[?([\d./-]+,?\s+\d+:\d+(?::\d+)?(?:\s?[ap]m)?)(?:\]\s*|\s+-\s+)(.*)',line.replace('\u200e',''),re.I)
+                m=re.match(r'^\[?([\d./-]+,?\s+\d+:\d+(?::\d+)?(?:\s?[ap]m)?(?:Z|[+-]\d\d:?\d\d)?)(?:\]\s*|\s+-\s+)(.*)',line.replace('\u200e',''),re.I)
                 if not m:errors.append(ref);continue
                 add(dict(timestamp=m[1],type='Message',sender=m[2].split(': ',1)[0] if ': ' in m[2] else '',detail=m[2]),ref,line)
-    if not events:raise ValueError()
+    elif ext not in IMAGES and ext not in VIDEOS:
+        raise EvidenceError('Unsupported file extension.')
+    if not events:
+        raise EvidenceError('No valid records. Check the format, fields and timestamps.')
+    if sum(len(s) for _,s in prose)>3000000:raise EvidenceError('Split the message export into smaller files.')
     recognize(prose[:150])
     suggest_types(events)
     return dict(name=name,sha=hashlib.sha256(data).hexdigest(),events=events,skip=len(errors),errors=errors[:20],offset=0)

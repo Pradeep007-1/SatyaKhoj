@@ -42,6 +42,18 @@ class HostedCases(test_records.CaseTests):
         self.assertIn('Secure',r.headers['Set-Cookie'])
         self.case = self.read()
 
+    def test_media_original_and_relative_frames(self):
+        import io
+        from tests.media_inputs import clip
+        data=clip('avi')
+        res=self.post('import',files=(io.BytesIO(data),'test.avi'),linked='0',frameInterval='1')
+        self.assertEqual(res.status_code,200,str(res.json)[:120])
+        f=self.case['files'][-1]
+        self.assertEqual(len(self.case['undated']),3)
+        self.assertEqual(self.client.get('/api/cases/1/original/'+str(f['id']),base_url=self.base).data,data)
+        self.assertEqual(self.post('verifyAll').status_code,200)
+        self.assertTrue(self.case['files'][-1]['verified'])
+
     def test_hosted_workspace(self):
         self.assertEqual(self.client.get('/api/cases/1/signals',base_url=self.base).status_code,200)
         response = self.client.post('/api/cases', base_url=self.base,headers={'X-SatyaKhoj':'1'},

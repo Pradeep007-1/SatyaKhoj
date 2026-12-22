@@ -128,6 +128,28 @@ const { chromium } = require("playwright-core"),
     })
     assert.equal(stored,extra.toString('base64'))
     console.log('MIXED UPLOAD PASSED')
+    await click('upload')
+    await p.setInputFiles('[name=files]',[
+      {name:'memo.eml',mimeType:'message/rfc822',buffer:Buffer.from('From: mira@example.invalid\nSubject: Meeting\n\nLotus Plaza <script>alert(1)</script>')},
+      {name:'calls.xml',mimeType:'text/xml',buffer:Buffer.from('<smses><sms address="555" type="1" date="1797604200000" body="Bring the key"/></smses>')},
+      process.argv[3]
+    ].map(f=>typeof f==='string'?{name:'camera.avi',mimeType:'video/x-msvideo',buffer:require('fs').readFileSync(f)}:f))
+    await fill('frameInterval','1')
+    await fill('videoStart','2026-12-18T20:00:00')
+    await p.locator('dialog [type=submit]').click()
+    await p.waitForSelector('text=camera.avi',{timeout:85000})
+    await p.locator('tr').filter({hasText:'camera.avi'}).getByText('Details').click()
+    await p.locator('.keyrecord button').click()
+    await p.waitForSelector('dialog .extracted')
+    assert.match(await p.locator('dialog').innerText(),/DELHI 1234/)
+    await click('close')
+    await click('search')
+    await p.fill('#find','Lotus Plaza')
+    await p.locator('#matches button').first().click()
+    assert.match(await p.locator('dialog').innerText(),/Excluded from timeline/)
+    assert.equal(await p.locator('dialog script').count(),0)
+    await click('close')
+    console.log('VIDEO, SMS AND UNDATED EMAIL PASSED')
     assert.deepEqual(errors,[])
     assert.deepEqual(external,[])
 

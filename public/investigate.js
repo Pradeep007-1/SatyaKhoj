@@ -71,7 +71,10 @@ function bindGraph(){
   else edge(node('Attribution','Unlinked',e),device,e)
   edge(device,src,e)
   edge(src,node('Record type',e.type,e),e)
-  if(e.type==='Message')edge(src,node('Sender',e.source,e),e)
+  if(['Message','Email'].includes(e.type)){
+    edge(src,node('Sender',e.source,e),e)
+    edge(src,node('Recipient',e.metadata?.Receiver || e.metadata?.Headers?.to,e),e)
+  }
   if(e.location)edge(src,node(e.mentioned?'Mention':e.derived?'Nearby':'Location',e.location,e),e)
   for(const [kind,values] of Object.entries(e.entities||{}))for(const v of values)edge(src,node('Mention',v,e),e)
  }
@@ -117,7 +120,8 @@ function imageFields(d, prefix = "") {
   return '<input type="hidden" name="'+prefix+'digest" value="'+h(d.sha)+'">'+
     select('Image type',prefix+'category',{Receipt:'Receipt',Record:'Screenshot'},d.amount?'Receipt':'Record')+
     '<label>Text<textarea name="'+prefix+'transcript" required maxlength="4000" rows="5">'+h(d.text)+'</textarea></label>'+
-    field('Date and time · '+timezone(c.zone),prefix+'stamp',d.stamp,'datetime-local','required step="1"')+
+    field('Date and time · '+timezone(c.zone)+' (optional)',prefix+'stamp',d.stamp,'datetime-local','step="1"')+
+    '<small>Leave blank if unknown. The image will stay outside the timeline.</small>'+
     field('Place (optional)',prefix+'place',d.place,'text','maxlength="160"')+
     field('Amount (optional)',prefix+'amount',d.amount,'text','maxlength="40"')
 }
@@ -131,18 +135,35 @@ function bindAmount(form, prefix = "") {
 async function reviewImages(input) {
   const form=input.form, save=form.querySelector('[type=submit]'), panel=form.querySelector('#imageReview')
   const files=Array.from(input.files)
+  const videos=files.filter(f=>/\.(mp4|mov|avi|mkv|webm)$/i.test(f.name))
+  const controls=form.querySelector('#clipOptions')
+  controls.hidden=controls.disabled=!videos.length
+  form.elements.videoStart.value=''
+  form.elements.frameInterval.value='5'
+  const status=form.querySelector('#progress')
+  status.textContent=files.length ? files.length+' selected' : ''
   const run=Symbol()
   input.currentReview=run
   panel.replaceChildren()
   panel.hidden=true
   save.disabled=false
   input.setCustomValidity('')
+  if(videos.length>1 || files.length>16){
+    input.setCustomValidity('Choose at most 16 files, including one video.')
+    input.reportValidity()
+    return
+  }
   if(files.reduce((n,f)=>n+f.size,0)>=12*1024*1024){
     input.setCustomValidity('Keep the combined upload under 12 MB.')
     input.reportValidity()
     return
   }
-  const images=files.map((file,index)=>({file,index})).filter(x=>/\.(png|jpe?g)$/i.test(x.file.name))
+  const images=files.map((file,index)=>({file,index})).filter(x=>/\.(png|jpe?g|webp|bmp|tiff?)$/i.test(x.file.name))
+  if(images.length>6){
+    input.setCustomValidity('Select up to six images at once.')
+    input.reportValidity()
+    return
+  }
   if(!images.length)return
   save.disabled=true
   panel.hidden=false
@@ -158,16 +179,14 @@ async function reviewImages(input) {
       if(!panel.isConnected || input.currentReview!==run)return
       block.innerHTML='<hr><strong>'+h(file.name)+'</strong>'
       if(d.photo){
-        block.insertAdjacentHTML('beforeend','<p>Photo · '+h(stamp(d.stamp))+' · EXIF</p>')
+        block.insertAdjacentHTML('beforeend',d.stamp ? '<p>EXIF · '+h(stamp(d.stamp))+' · unverified</p>' : '<p>No time or text detected. Saved as undated on import.</p>')
         continue
       }
       const img=document.createElement('img')
       img.alt=file.name
       img.style.cssText='width:100%;max-height:240px;object-fit:contain'
       block.append(img)
-      const reader=new FileReader()
-      reader.onload=()=>{img.src=reader.result}
-      reader.readAsDataURL(file)
+      img.src=d.preview
       const prefix='image'+index+'_'
       block.insertAdjacentHTML('beforeend',imageFields(d,prefix)+
         '<label><input type="checkbox" required> I checked this transcription against the image.</label>')
@@ -183,7 +202,7 @@ async function reviewImages(input) {
 
 
 function scanImage(){
- show('Read screenshot or receipt','<label>Image<input type="file" name="image" accept=".png,.jpeg,.jpg" required></label><img id="scanPreview" alt="Original image" hidden><div id="readState" role="status"></div><div id="scanFields"></div>','transcribe','Confirm and save','','vault')
+ show('Read screenshot or receipt','<label>Image<input type="file" name="image" accept=".png,.jpeg,.jpg,.webp,.bmp,.tif,.tiff" required></label><img id="scanPreview" alt="Original image" hidden><div id="readState" role="status"></div><div id="scanFields"></div>','transcribe','Confirm and save','','vault')
  const form=$('dialog form'),input=form.elements.image,save=form.querySelector('[type=submit]'),fields=$('#scanFields'),status=$('#readState'),img=$('#scanPreview')
  save.disabled=true
  input.onchange=async()=>{
@@ -193,15 +212,13 @@ function scanImage(){
   const selected=input.files[0]
   if(!selected){status.textContent='';return}
   if(selected.size>=12*1024*1024){status.textContent='Keep images under 12 MB.';return}
-  const reader=new FileReader()
-  reader.onload=()=>{if(selected===input.files[0]){img.src=reader.result;img.hidden=false}}
-  reader.readAsDataURL(selected)
   status.textContent='Reading text…'
   const data=new FormData(); data.set('image',selected)
   try{
    const d=await api('/'+c.id+'/scan',data)
    if(!fields.isConnected||input.files[0]!==selected)return
-   status.textContent='Check the text and time against the image. One timeline entry will be saved.'
+   status.textContent='Check the text and any suggested time against the image.'
+   img.src=d.preview;img.hidden=false
    fields.innerHTML=imageFields(d)+attribution()
    bindAmount(form)
    save.disabled=false

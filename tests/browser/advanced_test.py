@@ -18,7 +18,10 @@ with tempfile.TemporaryDirectory() as t:
  thread=threading.Thread(target=http.serve_forever,daemon=True)
  thread.start()
  try:
-    subprocess.run(['node','tests/browser/advanced.cjs',str(http.server_port)],check=True)
+    from tests.media_inputs import clip
+    path=Path(t)/'camera.avi'
+    path.write_bytes(clip('avi'))
+    subprocess.run(['node','tests/browser/advanced.cjs',str(http.server_port),str(path)],check=True)
  finally:
     http.shutdown()
     thread.join()
