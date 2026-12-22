@@ -125,6 +125,11 @@ function deletedCases() {
     table("Case|Subject|",deleted.map(x => tr("",sub(x.title,code(x)),h(x.subject),
       btn("restoreCase:" + x.id,"Restore","archive-restore")))) + "</details>";
 }
+function caseAction() {
+  return c.archived
+    ? btn("archive", "Restore case", "archive-restore")
+    : btn("edit", "Edit case", "pen-line");
+}
 function register() {
   return [
     "Case register",
@@ -138,7 +143,7 @@ function register() {
         '<select id="label" aria-label="Case status"><option value="">All cases</option><option value="active">Active</option><option value="archived">Archived</option></select>',
       ) +
       `</section>
-<section class="panel"><div class="bar"><h2>Selected case</h2>${flex}${c.archived ? "" : btn("edit", "Edit case", "pen-line")}${btn("archive", c.archived ? "Restore" : "Archive", "archive")}</div>
+<section class="panel"><div class="bar"><h2>Selected case</h2>${flex}${caseAction()}</div>
 <div class="dossier"><div>${sub(c.title, code(c) + " · " + c.reference)}</div><div>${sub(c.officer, "Case officer")}</div><div>${sub(dt(c.incident), "Incident date")}</div><div>${sub(timezone(c.zone), "Fixed offset")}</div></div>
 <div class="bar">${badge(c.archived ? "archived" : "open")}<small>${conflicts().length} of ${claims().length} statements flagged</small>${flex}${btn("go:overview", "Open overview", "arrow-up-right", "text")}</div></section>` + deletedCases(),
   ];

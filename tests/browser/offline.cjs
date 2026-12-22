@@ -181,10 +181,18 @@ const { chromium } = require("playwright-core"),
     assert(await p.locator('tbody').first().innerText().then(t=>t.includes("Reviewed")))
     console.log("REVIEW WITHOUT NOTE PASSED")
     await click("switch");
-    await click("archive");
-    await submit();
-    await p.waitForSelector("td .archived");
+    assert.equal(await p.locator('dialog [data-do="archive"]').count(), 0);
+    await click("edit");
+    await p.waitForSelector("dialog [name=title]");
+    await click("close");
     await click("go:register");
+    assert.equal(await p.locator('main [data-do="archive"]').count(), 0);
+    await click("edit");
+    await fill("title", "Updated case title");
+    await submit();
+    await p.waitForSelector('h1:text("Updated case title")');
+    await click("go:register");
+    console.log("CASE EDIT WITHOUT ARCHIVE PASSED");
     await click("new");
     assert(!/IST/.test(await p.locator("dialog").innerText()))
     assert(!/Local database/.test(await p.locator("aside").innerText()))

@@ -264,8 +264,7 @@ document.addEventListener("click", async (ev) => {
             '<hr><div class="row wrap">' +
             btn("new", "New case", "plus", "primary") +
             btn("go:register", "All cases") +
-            (c.archived ? "" : btn("edit", "Edit current", "pen-line")) +
-            btn("archive", c.archived ? "Restore" : "Archive", "archive") +
+            caseAction() +
             "</div>",
         );
         break;
