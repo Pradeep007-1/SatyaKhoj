@@ -5,9 +5,20 @@ from functools import lru_cache
 CITIES=dict(zip('दिल्ली मुंबई बेंगलुरु चेन्नई हैदराबाद कोलकाता पुणे जयपुर जोधपुर उदयपुर अहमदाबाद लखनऊ पटना भोपाल नोएडा आगरा इंदौर सूरत कानपुर नागपुर कोच्चि मैसूर गुरुग्राम चंडीगढ़ वाराणसी गोवा'.split(),
                 'delhi mumbai bengaluru chennai hyderabad kolkata pune jaipur jodhpur udaipur ahmedabad lucknow patna bhopal noida agra indore surat kanpur nagpur kochi mysuru gurugram chandigarh varanasi goa'.split()))
 
+CITIES.update({
+    'नाशिक':'nashik','नासिक':'nashik','अमृतसर':'amritsar','वडोदरा':'vadodara',
+    'गाज़ियाबाद':'ghaziabad','गाजियाबाद':'ghaziabad','रायपुर':'raipur','रांची':'ranchi',
+    'देहरादून':'dehradun','गुवाहाटी':'guwahati','प्रयागराज':'prayagraj','इलाहाबाद':'prayagraj',
+    'बंगलुरु':'bengaluru','बैंगलोर':'bengaluru','गुड़गांव':'gurugram','बनारस':'varanasi',
+    'विशाखापत्तनम':'visakhapatnam','मैसूरु':'mysuru','चण्डीगढ़':'chandigarh',
+})
+
+CITY_NAMES = sorted(CITIES,key=len,reverse=True)
+
 def clean(s):
     s=s.casefold().replace('’',"'")
-    for src,dest in CITIES.items():s=s.replace(src,dest)
+    if re.search('[\u0900-\u097f]',s):
+        for src in CITY_NAMES:s=s.replace(src,CITIES[src])
     return ' '.join(s.split())
 
 def phone(s):
@@ -22,6 +33,8 @@ def phone(s):
     if re.search(r"\bno (?:outgoing )?(?:phone )?calls? from me\b|(?:kisi ko|koi|maine).{0,35}(?:call|phone).{0,12}(?:nahi|nhi|nai)|(?:मैंने|किसी को).{0,35}(?:कॉल|फोन).{0,12}नहीं",s):return False
     if re.search(r"\b(?:not|never|no|didn't|haven't|nahi|nhi|nobody)\b|नहीं",s):return None
     if re.search(r'(?:^|\b(?:maine|mene|main|abhi|just)\b.{0,40})(?:call|phone|ring) (?:kiya|kia|ki|lagaya|lagayi|kri|kara|kar diya)\b|(?:कॉल|फोन|फ़ोन) (?:किया|की|लगाया)',s):return True
+    if re.match(r"^(?:i )?(?:just )?(?:got off the (?:line|phone)|hung up|finished the call) after (?:dialling|dialing|phoning|calling) \w",s):
+        return True
     if re.search(r'^(?:i |just |abhi |already |i just |just now ){0,4}(?:phoned|rang|dialed|dialled|called|tried calling|gave .{1,40} a ring)\b',s):return True
     return None
 
@@ -34,10 +47,13 @@ def centres(s):
 def presence(s,target):
     from ingest import distance
     key=clean(target)
-    if re.search(r'\b(?:ticket|flight to|from the|heading|going|booked|booking|planning|meeting with|touch with|on my way|leaving|used to|travelling|driving|flying|wish|thinking|someone in|my (?:brother|mother|sister|dad|friend)|he is|she is|mera bhai|meri behen|yesterday|last (?:year|week|month|night)|hours? ago)\b',s):return 'skip'
+    if re.search(r'\b(?:looking for|searching for|searching hotels|browsing|considering|researching|ticket|flight to|from the|heading|going|booked|booking|planning|meeting with|touch with|on my way|leaving|used to|travelling|driving|flying|wish|thinking|someone in|my (?:brother|mother|sister|dad|friend)|he is|she is|mera bhai|meri behen|yesterday|last (?:year|week|month|night)|hours? ago)\b',s):return 'skip'
     if re.search(r'^(?:i am |i.m )?not (?:in|at|inside) '+re.escape(key)+r'\b|'+re.escape(key)+r' (?:mein|me|में) (?:nahi|nhi|नहीं)',s):return False
     if re.search(r"\b(?:not|never|nowhere|outside|nahi|nhi)\b|नहीं",s):return None
     if not centres(key):return None
+    # A vehicle's position alone does not establish where the speaker is.
+    arrival=re.match(r"^(?:(?:my|the) )?(?:train|bus|metro) (?:just )?(?:arrived (?:at|in)|got to|reached) ([a-z]+(?: [a-z]+)?)[,.! ]+(?:i'm |i am )?(?:getting off|stepping off|alighting)\b",s)
+    if arrival:s="i arrived in "+arrival[1]
     if re.search(r'\b(?:mera|meri|uska|uski|woh|vo|they|dad|mum|mother|brother|sister|she|he)\b|मेरी |मेरा |वह |वो ',s) and not re.search(r"^(?:i |i'm|mai |main |मैं )",s):
         return 'skip'
     if not re.search(r"^(?:i |i'm |currently |still |typing this |just |reached |arrived |landed |landed |checked in |right now |main |mai |abhi |मैं|अभी)|(?:pah[uoa]n?ch|poh[oau]n?ch|mein hu|me hu|mein hoon|me hoon|se bhej raha|में हूँ|में हूं|पहुँच|पहुंच)",s):return None

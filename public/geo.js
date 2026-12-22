@@ -43,6 +43,9 @@ function separation(e,a){
 }
 function sourceFacts(e) {
   const facts = [];
+  if(e.inferredFrom)facts.push(e.type+' inferred from '+e.inferredFrom+'. Context only.')
+  if(e.suggestedType)facts.push('Possible '+e.suggestedType+' based on wording. Check the original.')
+  if(e.amount&&!e.ocr)facts.push('Amount · '+e.amount)
   if(e.mapIssue)facts.push(e.mapIssue)
   if(e.mapPlace)facts.push(pinType(e)+' · '+e.mapPlace.name+', '+e.mapPlace.region+' (place centre, no GPS)')
   for(const a of mapComparisons(e))facts.push(ref(a)+' · '+separation(e,a)+' · straight line')

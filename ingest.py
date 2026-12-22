@@ -168,6 +168,58 @@ def google_rows(obj):
             else:yield r,ref,r
         except (KeyError,ValueError,TypeError,AttributeError):yield {},ref,r
 
+def infer_fields(first, loc, direction):
+    """Infer a category from populated fields, never from the filename."""
+    if first('message','messagetext') and first('sender','from','author'):
+        return 'Message','sender and message'
+    if first('merchant','vendor','shop','store','receiptno','invoiceno') and first('amount','total','grandtotal','amountpaid'):
+        return 'Receipt','merchant or invoice and amount'
+    if first('ssid','bssid','wifissid','accesspoint'):
+        return 'Wi-Fi','wireless network identifier'
+    if direction in ('incoming','outgoing','missed') and first('phone','phonenumber','caller','callee','callduration','durationseconds'):
+        return direction.title()+' call','call direction and phone or duration'
+    if loc and first('lat','latitude','latitudee7','lon','lng','longitude','longitudee7') is None and not first(
+            'message','messagetext','text','description','detail','subject','sender','merchant','amount','source'):
+        return 'Location','place field without coordinates'
+    return None,None
+
+
+# Use the existing offline encoder only for unstructured notes. A suggested
+# category is never substituted for the recorded type or used as a verdict.
+EXAMPLES = {
+    'Wi-Fi': ('Connected to the WiFi network',
+              'WiFi association succeeded, connected to SSID'),
+    'Receipt': ('Payment receipt, total amount paid at checkout INR',
+                'Customer paid the purchase invoice by card'),
+    'Call': ('Incoming phone call received, duration in seconds',
+             'Outgoing voice call dialled to mobile number'),
+    'Location': ('GPS location update recorded by the device',
+                 'Device location history position latitude longitude'),
+}
+
+def suggest_types(events):
+    non_event=re.compile(r"[?]|\b(?:not|never|didn't|please|will|tomorrow|going to|scheduled|remind|plan to|could you|can you|send me|share your|don't|failed|cancelled|requested)\b",re.I)
+    notes=[e for e in events if e['type']=='Record' and len(e['detail'].split())>=4
+           and not non_event.search(e['detail'])][:32]
+    wireless=re.compile(r'\b(?:wi[- ]?fi|ssid|access point)\b',re.I)
+    connection=re.compile(r'\b(?:connected|disconnected|associated|joined|roamed)\b',re.I)
+    for e in notes:
+        if wireless.search(e['detail']) and connection.search(e['detail']):
+            e['suggestedType']='Wi-Fi'
+    notes=[e for e in notes if 'suggestedType' not in e]
+    if not notes:return
+    from intelligence import embedding, infer
+    anchors=np.stack([embedding(text) for phrases in EXAMPLES.values() for text in phrases])
+    for i in range(0,len(notes),4):
+        part=notes[i:i+4]
+        vectors=infer('minilm',[e['detail'][:400] for e in part])
+        for e,vector in zip(part,vectors):
+            scores=(anchors @ vector).reshape(len(EXAMPLES),2).max(axis=1)
+            best,second=np.argsort(scores)[-2:][::-1]
+            if scores[best]>=0.56 and scores[best]-scores[second]>=0.12:
+                e['suggestedType']=tuple(EXAMPLES)[best]
+
+
 def extract(name,data,offset):
     zone=timezone(timedelta(minutes=offset))
     events,errors,prose=[],[],[]
@@ -175,21 +227,33 @@ def extract(name,data,offset):
     def add(r,ref,raw):
         if len(events)>=5000:raise ValueError('Too many rows')
         try:
-            row={str(k).strip().lower().replace('_',''):v for k,v in r.items()}
+            row={re.sub(r'[ _-]', '', str(k).strip().lower()):v for k,v in r.items()}
             def first(*keys):
                 return next((row[k] for k in keys if row.get(k) not in ('',None)),None)
-            stamp=first('timestamp','timestampms','datetime','recordedat','starttime','utc') or (str(row.get('date',''))+' '+str(row.get('time',''))).strip()
+            stamp=first('timestamp','timestampms','datetime','recordedat','starttime','utc','transactiontime','connectedat','calltime') or (str(row.get('date',''))+' '+str(row.get('time',''))).strip()
             t=parse_time(stamp,zone)
             loc=str(first('location','place','address','city','placename') or '').strip()
             lat,lon=first('lat','latitude'),first('lon','lng','longitude')
             if 'latitudee7' in row:lat,lon=float(row['latitudee7'])/1e7,float(row['longitudee7'])/1e7
-            typ=str(first('type','eventtype','category') or ('GPS' if lat is not None else first('source') or 'Record')).strip()
-            direction=str(first('direction') or '').strip()
-            if typ.casefold() in ('call','calls','phone') and direction:typ=direction.title()+' call'
+            explicit=str(first('type','eventtype','category','calltype') or '').strip()
+            direction=str(first('direction','calldirection') or '').strip().lower()
+            inferred,basis=(None,None) if explicit else infer_fields(first,loc,direction)
+            typ=explicit or inferred or ('GPS' if lat is not None else str(first('source') or 'Record').strip())
+            if first('calltype') and typ.lower() in ('incoming','outgoing','missed'):
+                typ=typ.title()+' call'
+            if typ.casefold() in ('call','calls','phone') and direction in ('incoming','outgoing','missed'):typ=direction.title()+' call'
             if typ.casefold()=='wifi':typ='Wi-Fi'
-            source=str(first('sender','from','device','source','provider','ssid','platform') or '').strip()
-            detail=str(first('detail','message','description','text','subject') or typ)
+            source=str(first('sender','from','author','device','source','provider','ssid','wifissid','bssid','accesspoint','platform','merchant','vendor','shop','store','caller','phone','number','phonenumber') or '').strip()
+            detail=str(first('detail','message','messagetext','description','text','subject') or typ)
             e=dict(time=t.isoformat(timespec='seconds'),original=str(stamp),location=loc,type=typ,detail=detail,ref=ref,raw=raw,lat=lat,lon=lon,source=source)
+            if basis:e['inferredFrom']=basis
+            if not explicit and not inferred and lat is None and first('source') and typ.casefold() in ('wifi','wi-fi','location','gps','outgoing call'):
+                e['inferredFrom']='source field'
+            if typ.casefold()=='receipt':
+                amount=first('amount','total','grandtotal','amountpaid')
+                if amount is not None:
+                    e['amount']=str(amount)
+                    if detail==typ:e['detail']=' · '.join(filter(None,[source,str(amount)]))
             state=first('state','province','region')
             if isinstance(state,str) and state.strip():e['state']=state.strip()
             if first('accuracy','accuracymeters') is not None:
@@ -242,4 +306,5 @@ def extract(name,data,offset):
                 add(dict(timestamp=m[1],type='Message',sender=m[2].split(': ',1)[0] if ': ' in m[2] else '',detail=m[2]),ref,line)
     if not events:raise ValueError()
     recognize(prose[:150])
+    suggest_types(events)
     return dict(name=name,sha=hashlib.sha256(data).hexdigest(),events=events,skip=len(errors),errors=errors[:20],offset=0)

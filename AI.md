@@ -18,12 +18,23 @@ Open Case assistant and try “Where was the device between 8 PM and 10 PM?” o
 
 Open Evidence graph. Select a node, then Explore connections to follow the next link. The records below each link open the sources. Shared names and text mentions are leads, not verified identities.
 
-## OCR
+## Import and OCR
 
-Add evidence → Read screenshot or receipt. Choose one PNG or JPEG. Review the transcription, place and date/time, then confirm. Enter missing timestamps manually. Each confirmed scan is one contextual record, not a reconstructed chat. The original bytes and unedited OCR are retained. Use the ordinary JPEG import for camera EXIF metadata.
+When a type is missing, the importer checks populated fields such as SSID, sender and message, or merchant and amount. Check the source inspection panel to see why a label was inferred. Explicit types take priority. An inferred label alone cannot make the structured comparison return support or conflict.
+
+For the first 32 eligible unclassified descriptions per file, MiniLM compares wording with examples of calls, receipts, location fixes and Wi-Fi. Network connection phrases also have an explicit rule. Similarity suggestions require a cosine score of at least 0.56 and a margin of 0.12 over the second category. These are heuristic thresholds. A suggestion leaves the stored record type unchanged.
+
+Add evidence accepts mixed uploads. A JPEG with a readable camera capture time uses EXIF. Other JPEGs and PNGs go to OCR. Use Read screenshot or receipt to force OCR for a photo of a document. Review the text, place, amount and time before saving. Each image creates one contextual entry. Original bytes and unedited OCR are retained.
 
 ## Dependencies and tests
 
 Multilingual ranking uses Xenova/paraphrase-multilingual-MiniLM-L12-v2 from Hugging Face (quantized ONNX, tokenizer.json) with explicit language rules. OCR uses tesserocr 2.13.0 and tesseract-ocr/tessdata_fast eng and hin. The supported vocabulary and city aliases are incomplete.
 
-For the synthetic follow-up run, use python -m tests.evaluate_multilingual in the project environment. On 120 synthetic messages the system caught 20 of 24 labelled conflicts, missed four and produced zero false flags. This is a small test set. Results on real chats may differ.
+## Synthetic checks
+
+Run the following from the project environment.
+
+- `python -m tests.evaluate_multilingual` checks 120 messages. The latest run flagged 23 of 24 labelled conflicts with zero false flags. The missed example concerned whether anyone received a call, which leaves an attempted call ambiguous.
+- `python -m tests.evaluate_chats` checks four chats with 300 messages, including repeated distractors. The first run caught 20 of 20 labelled conflicts with one false flag for a hotel search. After the intent check changed, the same set had no false flags.
+
+Both sets were used during development. They measure regression behaviour on these examples and cannot estimate real-world accuracy. Time references without a date are interpreted on the message date. Review ambiguous language, sender names, OCR output and events near midnight.

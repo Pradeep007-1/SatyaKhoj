@@ -113,6 +113,75 @@ function bindGraph(){
  drawNetwork()
 }
 
+function imageFields(d, prefix = "") {
+  return '<input type="hidden" name="'+prefix+'digest" value="'+h(d.sha)+'">'+
+    select('Image type',prefix+'category',{Receipt:'Receipt',Record:'Screenshot'},d.amount?'Receipt':'Record')+
+    '<label>Text<textarea name="'+prefix+'transcript" required maxlength="4000" rows="5">'+h(d.text)+'</textarea></label>'+
+    field('Date and time · '+timezone(c.zone),prefix+'stamp',d.stamp,'datetime-local','required step="1"')+
+    field('Place (optional)',prefix+'place',d.place,'text','maxlength="160"')+
+    field('Amount (optional)',prefix+'amount',d.amount,'text','maxlength="40"')
+}
+
+function bindAmount(form, prefix = "") {
+  const type=form.elements[prefix+'category']
+  type.onchange=()=>form.elements[prefix+'amount'].parentElement.style.display=type.value==='Receipt'?'':'none'
+  type.onchange()
+}
+
+async function reviewImages(input) {
+  const form=input.form, save=form.querySelector('[type=submit]'), panel=form.querySelector('#imageReview')
+  const files=Array.from(input.files)
+  const run=Symbol()
+  input.currentReview=run
+  panel.replaceChildren()
+  panel.hidden=true
+  save.disabled=false
+  input.setCustomValidity('')
+  if(files.reduce((n,f)=>n+f.size,0)>=12*1024*1024){
+    input.setCustomValidity('Keep the combined upload under 12 MB.')
+    input.reportValidity()
+    return
+  }
+  const images=files.map((file,index)=>({file,index})).filter(x=>/\.(png|jpe?g)$/i.test(x.file.name))
+  if(!images.length)return
+  save.disabled=true
+  panel.hidden=false
+  for(const {file,index} of images){
+    const block=document.createElement('section')
+    panel.append(block)
+    block.textContent='Reading '+file.name+'…'
+    const data=new FormData()
+    data.set('image',file)
+    data.set('auto','1')
+    try {
+      const d=await api('/'+c.id+'/scan',data)
+      if(!panel.isConnected || input.currentReview!==run)return
+      block.innerHTML='<hr><strong>'+h(file.name)+'</strong>'
+      if(d.photo){
+        block.insertAdjacentHTML('beforeend','<p>Photo · '+h(stamp(d.stamp))+' · EXIF</p>')
+        continue
+      }
+      const img=document.createElement('img')
+      img.alt=file.name
+      img.style.cssText='width:100%;max-height:240px;object-fit:contain'
+      block.append(img)
+      const reader=new FileReader()
+      reader.onload=()=>{img.src=reader.result}
+      reader.readAsDataURL(file)
+      const prefix='image'+index+'_'
+      block.insertAdjacentHTML('beforeend',imageFields(d,prefix)+
+        '<label><input type="checkbox" required> I checked this transcription against the image.</label>')
+      bindAmount(form,prefix)
+    } catch(err) {
+      if(input.currentReview!==run)return
+      block.textContent=file.name+' · '+err.message+' Select the files again to retry.'
+      return
+    }
+  }
+  save.disabled=false
+}
+
+
 function scanImage(){
  show('Read screenshot or receipt','<label>Image<input type="file" name="image" accept=".png,.jpeg,.jpg" required></label><img id="scanPreview" alt="Original image" hidden><div id="readState" role="status"></div><div id="scanFields"></div>','transcribe','Confirm and save','','vault')
  const form=$('dialog form'),input=form.elements.image,save=form.querySelector('[type=submit]'),fields=$('#scanFields'),status=$('#readState'),img=$('#scanPreview')
@@ -127,19 +196,14 @@ function scanImage(){
   const reader=new FileReader()
   reader.onload=()=>{if(selected===input.files[0]){img.src=reader.result;img.hidden=false}}
   reader.readAsDataURL(selected)
-  status.textContent='Reading text locally…'
+  status.textContent='Reading text…'
   const data=new FormData(); data.set('image',selected)
   try{
    const d=await api('/'+c.id+'/scan',data)
    if(!fields.isConnected||input.files[0]!==selected)return
    status.textContent='Check the text and time against the image. One timeline entry will be saved.'
-   fields.innerHTML='<input type="hidden" name="digest" value="'+h(d.sha)+'">'+select('Image type','category',{Receipt:'Receipt',Record:'Screenshot'},d.amount?'Receipt':'Record')+
-   '<label>Text<textarea name="transcript" required maxlength="4000" rows="6">'+h(d.text)+'</textarea></label>'+
-   field('Date and time · '+timezone(c.zone),'stamp',d.stamp,'datetime-local','required step="1"')+
-   field('Place (optional)','place',d.place,'text','maxlength="160"')+field('Amount (optional)','amount',d.amount,'text','maxlength="40"')+attribution()
-   const type=form.elements.category
-   type.onchange=()=>form.elements.amount.parentElement.style.display=type.value==='Receipt'?'':'none'
-   type.onchange()
+   fields.innerHTML=imageFields(d)+attribution()
+   bindAmount(form)
    save.disabled=false
   }catch(err){if(input.files[0]===selected)status.textContent=err.message}
  }

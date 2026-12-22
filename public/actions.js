@@ -17,7 +17,7 @@ function show(
   modal.scrollTop = 0;
   $("dialog form").onsubmit = async (ev) => {
     ev.preventDefault();
-    if (!action || busy) return;
+    if (!action || busy || ev.target.querySelector('[type=submit]')?.disabled) return;
     if (action === "batch") return saveClaims(ev.target);
     const body = new FormData(ev.target);
     if (id) body.set("id", id);
@@ -105,7 +105,7 @@ function attribution(f = {}) {
 function uploader() {
   show(
     "Import evidence",
-    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CSV, Google Timeline JSON, TXT, EML or JPEG · 12 MB</small><input type="file" name="files" multiple required accept=".csv,.json,.txt,.jpg,.jpeg,.eml"></label>
+    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CSV, Timeline JSON, TXT, EML, PNG or JPEG · 12 MB</small><input type="file" name="files" multiple required accept=".csv,.json,.txt,.jpg,.jpeg,.png,.eml"></label><div id="imageReview" hidden></div>
  ${btn("scan","Read screenshot or receipt","scan-line","wide")}
  ${attribution()}<p>Link verified devices only. Default time zone: ${timezone(c.zone)}.</p>
  <details><summary>Formats and sample rows</summary><pre>timestamp,type,location,detail
@@ -117,10 +117,13 @@ ${c.incident} 20:31,Outgoing call,,42 s</pre>For maps, include latitude and long
     "vault",
   );
   const d = $(".drop");
+  const input = d.querySelector("input");
+  input.onchange = () => reviewImages(input);
   d.ondragover = (e) => e.preventDefault();
   d.ondrop = (e) => {
     e.preventDefault();
-    d.querySelector("input").files = e.dataTransfer.files;
+    input.files = e.dataTransfer.files;
+    input.onchange();
   };
 }
 function inspectEvent(e) {
@@ -157,6 +160,7 @@ function reason(e, a) {
         ? "Beyond the 50 km review threshold."
         : "Proximity alone cannot confirm a visit.")
     );
+  if (e.inferredFrom) return "Inferred from " + e.inferredFrom + ". Context only.";
   if (e.mentioned) return "A place mentioned in text is not a GPS fix.";
   if (r === "context") return "This record cannot verify the claim.";
   return a.kind === "At location"

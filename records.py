@@ -87,6 +87,7 @@ def compare(a,e):
         return 'outside'
     if not e['linked']:
         return 'unlinked'
+    if e.get('inferredFrom'):return 'context'
     typ=e['type'].casefold()
     if a['kind']=='At location':
         if typ not in ('location','gps','wifi','wi-fi') or not e['location']:
@@ -99,6 +100,14 @@ def compare(a,e):
     if typ=='outgoing call':
         return 'conflict' if a['kind']=='No outgoing calls' else 'support'
     return 'context'
+
+def display_type(event):
+    if event.get('suggestedType'):
+        return 'Possible ' + event['suggestedType']
+    if event.get('inferredFrom'):
+        return event['type'] + ' (inferred)'
+    return event['type']
+
 
 def dossier(cid):
     c=get('cases',cid)
@@ -140,7 +149,8 @@ def dossier(cid):
         def unique(key):
             return list(dict.fromkeys(e[key] for e in items if e.get(key)))[:5]
         f['brief']=dict(start=items[0]['stamp'],end=items[-1]['stamp'],sources=unique('source'),
-            types=unique('type'),places=list(dict.fromkeys(e['location'] for e in items if e['location'] and not e.get('mentioned')))[:6],
+            types=list(dict.fromkeys(display_type(e) for e in items))[:5],
+            places=list(dict.fromkeys(e['location'] for e in items if e['location'] and not e.get('mentioned')))[:6],
             mentions=list(dict.fromkeys(v for e in items for v in e.get('entities',{}).get('place',[])))[:6],
             pins=sum(e['lat'] is not None for e in items),
             conflicts=sum('conflict' in e['results'].values() for e in items))
@@ -268,7 +278,15 @@ def register(app,extract):
         from investigate import scan
         get('cases',cid)
         if 'image' not in request.files:raise ValueError("Choose an image.")
-        return scan(request.files['image'].read())
+        upload=request.files['image']
+        data=upload.read()
+        if request.form.get('auto')=='1' and upload.filename.lower().endswith(('.jpg','.jpeg')):
+            try:
+                parsed=extract(upload.filename,data,get('cases',cid)['zone'])
+                return dict(photo=True,stamp=parsed['events'][0]['time'])
+            except (ValueError,OSError,SyntaxError):
+                pass
+        return scan(data)
 
     @app.get('/api/cases/<int:cid>/signals')
     def signals(cid):
@@ -350,10 +368,20 @@ def register(app,extract):
             elif action=='import':
                 uploads=request.files.getlist('files')
                 if not uploads:raise ValueError('Select a file.')
-                for upload in uploads:
+                for index,upload in enumerate(uploads):
                     name=upload.filename.replace('\\','/').split('/')[-1]
                     device=field('device',False) or name
-                    fid,total=save_file(extract,c,name,upload.read(),device,int(field('linked')=='1'))
+                    prefix=f'image{index}_'
+                    linked=int(field('linked')=='1')
+                    if prefix+'digest' in request.form:
+                        from investigate import image_record
+                        form={key[len(prefix):]:value for key,value in request.form.items() if key.startswith(prefix)}
+                        data=upload.read()
+                        parsed=image_record(name,data,form)
+                        fid,total=store_file(c,name,data,device,linked,parsed)
+                        log(cid,actor,'Image transcription confirmed',name)
+                    else:
+                        fid,total=save_file(extract,c,name,upload.read(),device,linked)
                     log(cid,actor,'Evidence registered',f'{name} · {total} events · '+device)
             elif action in ('verifyAll','verify'):
                 scope='cid=? AND archived=0' if action=='verifyAll' else 'cid=? AND id=?'

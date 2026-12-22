@@ -94,6 +94,40 @@ const { chromium } = require("playwright-core"),
     const original=await p.evaluate(async()=>{const f=c.files.find(x=>x.name==='receipt.png');const r=await fetch('/api/cases/'+c.id+'/original/'+f.id);return btoa(String.fromCharCode(...new Uint8Array(await r.arrayBuffer())))})
     assert.equal(original,image)
     console.log('OCR AND ORIGINAL PASSED')
+    if(await p.locator('dialog[open]').count()) await click('close')
+    await click('go:vault')
+    await click('upload')
+    const extra=Buffer.from(await p.evaluate(()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=850
+      canvas.height=440
+      const ctx=canvas.getContext('2d')
+      ctx.fillStyle='white'
+      ctx.fillRect(0,0,850,440)
+      ctx.fillStyle='black'
+      ctx.font='32px Arial'
+      ;['RIVER BOOKS','City: Delhi','18/12/2026  08:14 PM','Total: INR 120.00'].forEach((s,i)=>ctx.fillText(s,60,70+i*66))
+      return canvas.toDataURL().split(',')[1]
+    }),'base64')
+    await p.setInputFiles('[name=files]',[
+      {name:'network.csv',mimeType:'text/csv',buffer:Buffer.from('timestamp,SSID,city\n2026-12-18 21:01,Guest,Delhi')},
+      {name:'checkout.png',mimeType:'image/png',buffer:extra}
+    ])
+    await p.waitForSelector('[name=image1_transcript]',{timeout:45000})
+    assert.equal(await p.locator('[name=image1_category]').inputValue(),'Receipt')
+    assert.match(await p.locator('[name=image1_stamp]').inputValue(),/20:14/)
+    assert.equal(await p.locator('dialog form').evaluate(form=>form.checkValidity()),false)
+    await p.check('#imageReview input[type=checkbox]')
+    await submit()
+    await p.waitForSelector('text=checkout.png')
+    assert(await p.getByText('Wi-Fi (inferred)',{exact:true}).count())
+    const stored=await p.evaluate(async()=>{
+      const f=c.files.find(x=>x.name==='checkout.png')
+      const r=await fetch('/api/cases/'+c.id+'/original/'+f.id)
+      return btoa(String.fromCharCode(...new Uint8Array(await r.arrayBuffer())))
+    })
+    assert.equal(stored,extra.toString('base64'))
+    console.log('MIXED UPLOAD PASSED')
     assert.deepEqual(errors,[])
     assert.deepEqual(external,[])
 

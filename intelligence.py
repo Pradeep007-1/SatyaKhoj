@@ -95,13 +95,12 @@ def split_claims(text, incident):
         if short and len(times)==1 and int(short[1])<int(short[2])<=12:
             times=[short[1]+short[3],short[2]+short[3]]
             inferred=True
-        place=re.search(r"\b(?:at|inside|in)\s+(?!\d)(.+?)(?=\s+(?:from|between|on|until|at|during|all|for|throughout|since)\b|[,.!?]|$)",s,re.I)
+        place=re.search(r"\b(?:at|inside|in)\s+(?!(?:noon|midnight|the morning|the evening|the afternoon)\b|\d{1,2}(?::\d{2}|\s*[ap]m\b|\s*(?:to|until|and)\b)|\d{1,2}[/.-]\d)(.+?)(?=\s+(?:from|between|on|until|at|during|all|for|throughout|since)\b|[,.!?]|$)",s,re.I)
         loc=place[1].strip() if place else ''
         score,index=rank(s,EXAMPLES)[0]
-        kind=TYPES[index//3] if score>.34 else ''
-        if re.search(r'\b(call(?:ed|s|ing)?|phon(?:e|ed)|dial(?:led|ed)?)\b',s,re.I):
-            kind='No outgoing calls' if re.search(r"\b(?:not|never|no|didn't|didnt)\b",s,re.I) else 'Outgoing call'
-            if re.search(r'\b(incoming|received|missed|answered|would|will|plan|might)\b',s,re.I):kind=''
+        if re.search(r"\b(call(?:ed|s|ing)?|phon(?:ed|ing)|(?:did not|didn't|never|didnt) phone|rang|dial(?:led|ed)?)\b",s,re.I):
+            kind='No outgoing calls' if re.search(r"\b(?:not|never|no|nobody|none|didn't|didnt)\b",s,re.I) else 'Outgoing call'
+            if re.search(r'\b(incoming|received|missed|answered|would|will|plan|might|called me|rang me|called off|called a taxi|called a cab|alarm rang|bell rang|phone rang)\b',s,re.I):kind=''
         elif loc or re.search(r'\bhome\b',s,re.I):
             kind='At location'
             if not loc:loc='Home'
@@ -121,6 +120,12 @@ def split_claims(text, incident):
             elif m:=re.search(r'([a-z]+) (?:mein|me|में) (?:tha|thi|hu|था|थी|हूँ|हूं)',hindi):
                 kind=TYPES[0]
                 loc=m[1].title()
+        # A future intention or third-party report is not the subject's own alibi.
+        if (re.search(r'\b(?:will|tomorrow|might|planning|would|plans? to|going to|forwarded|said|says|told me|kal|jaunga|karunga)\b|[?]|कल |कहा|करूँगा|करूंगा|जाऊंगा',s,re.I)
+            or re.match(r"^(?:he|she|they|we heard|my \w+|his \w+|her \w+|usne|woh|mera \w+|meri \w+)\s|^(?:वह|वो|उसने|मेरा|मेरी) ",s,re.I)
+            or re.search(r"\b(?:i didn't|i did not|i never) (?:call|phone|dial|ring) (?!anyone\b|anybody\b|at all\b|from\b|between\b|during\b|until\b)\w+",s,re.I)):
+            kind=loc=''
+            note_model=''
         start=end=''
         note=[note_model] if note_model else []
         if inferred: note.append('Check the inferred AM/PM')
@@ -222,17 +227,47 @@ def _place_relation(s,target):
     if ent>=.78:return True
     return None
 
+# Only compare a message against a window when its words could refer to
+# that window. Do not change the original timestamp or infer a new event.
+MENTIONED_TIME = re.compile(
+    r'(?<![\d:])(?:(\d{1,2})(?::([0-5]\d))?\s*([ap])\.?m\.?|([01]?\d|2[0-3]):([0-5]\d))(?!\w)')
+RELATIVE_TIME = re.compile(r'\b(\d{1,3})\s*(min(?:ute)?s?|hrs?|hours?)\s+(?:ago|pehle)\b')
+
+def time_conflict(s,e,a):
+    stamp=datetime.fromisoformat(e['stamp'])
+    left,right=(datetime.fromisoformat(a[k]) for k in ('start','end'))
+    for match in RELATIVE_TIME.finditer(s):
+        delay=int(match[1])*(1 if match[2].startswith('m') else 60)
+        if not left<=stamp-timedelta(minutes=delay)<right:return True
+    for match in MENTIONED_TIME.finditer(s):
+        if match[3]:
+            if not 1<=int(match[1])<=12:return True
+            hour=int(match[1])%12+(12 if match[3]=='p' else 0)
+            minute=int(match[2] or 0)
+        else:
+            hour,minute=int(match[4]),int(match[5])
+        stated=stamp.replace(hour=hour,minute=minute,second=0,microsecond=0)
+        if not left<=stated<right or stated>stamp+timedelta(minutes=1):return True
+    return False
+
+
 def _classify(e,text,a,matching):
     sender=text_sender(e)
     if sender and sender not in matching:return 'Other speaker'
     s=' '.join(text.casefold().replace('’',"'").split())
     if e['type'].lower()!='message':return 'Related wording'
-    if re.match(r"^i (rang|called|dialled|phoned) ",s):s=s.split(". ",1)[0]
-    if not sender or re.search(r'\b(?:forwarded|quoted|said|wrote|says|told me)\b|[“”"]',s):
+    if not sender or re.search(r'\b(?:forwarded|fwd|quoted|said|wrote|says|told me|bola|boli|kehta|kehti)\b|कहा|बोला|बोली|फॉरवर्ड|[“”"]|^>',s):
         return 'Check authorship'
+    if len(e['detail'])>400:return 'Check full message'
+    if re.search(r'\b(?:correction|typo|just kidding|kidding|wrong chat|scratch that|i meant|actually i|mazaak|mazak)\b|मजाक|गलती से',s):
+        return 'Check full message'
     s=re.sub(r'^(?:guys|bhai|yaar|bro|hey)[ ,]+','',s)
-    if '?' in s and re.search(r"^(?:i'm|i am|currently) (?:in|at) [^,]+,",s):s=s.split(',')[0]
     if language.context(s):return 'Related wording'
+    if time_conflict(s,e,a):return 'Check event time'
+    if re.search(r"\b(?:agar|shayad|shayd|hoga|hogi|jaana hai|pahuchunga|pahunchunga|jana hai|karna hai|karunga|karenge|hota|hoti)\b|शायद|अगर|करना है|जाना है|जाऊँ|जाऊं|पहुँचूँ|पहुंचू",s):
+        return 'Intent or question'
+    if re.match(r"^i (rang|called|dialled|phoned) ",s):s=s.split(". ",1)[0]
+    if '?' in s and re.search(r"^(?:i'm|i am|currently) (?:in|at) [^,]+,",s):s=s.split(',')[0]
     if re.search(r"\b(?:will|shall|might|plan|going to|tomorrow|later|gonna|would|could|if|maybe|should|yesterday|last week)\b|\?|['’]ll\b",s):
         return 'Intent or question'
     if a['kind']=='At location':
@@ -249,6 +284,8 @@ def _classify(e,text,a,matching):
 
 _REASONS={
  'Related wording':'Check the speaker and context before using this record.',
+ 'Check event time':'The time mentioned differs from the claim window or follows the message. Check both timestamps.',
+ 'Check full message':'Read the complete message for corrections or missing context.',
  'Other speaker':'This sender name differs from the subject. Check authorship before attribution.',
  'Intent or question':'Check whether this refers to the time under review.',
  'Check authorship':'Verify the writer and any quoted text before comparing this message.',
@@ -283,7 +320,12 @@ def leads(c):
             category=_classify(e,text,a,matching)
             if category not in ("Possible mismatch","Possible agreement") and score<.48 and not re.search(cue,text,re.I):continue
             priority={'Possible mismatch':2,'Possible agreement':1}.get(category,0)
-            candidates.append((priority,dict(claim=a['id'],event=e['id'],label=category,reason=_REASONS[category])))
+            reason=_REASONS[category]
+            if priority:
+                claim_text='presence at '+a['place'] if location else a['kind'].lower()
+                verb='may contradict' if priority==2 else 'may support'
+                reason=f"The wording from {text_sender(e)} {verb} the claim of {claim_text}. Verify authorship and timing."
+            candidates.append((priority,dict(claim=a['id'],event=e['id'],label=category,reason=reason)))
         # Stable ordering preserves MiniLM relevance within each group.
         candidates.sort(key=lambda pair:-pair[0])
         results.extend(item for _,item in candidates[:max(3,sum(k==2 for k,_ in candidates))])
