@@ -338,11 +338,10 @@ document.addEventListener("click", async (ev) => {
       case "removeCase": {
         const entry = cases.find(x => x.id === id && isDeleted(x));
         if (!entry) break;
-        show("Permanently remove case?",sub(entry.title,code(entry)) +
-          "<p>This deletes the case, evidence, statements, reviews and history. You cannot restore them.</p>" +
-          field("Type " + code(entry) + " to confirm", "confirmation", "", "text", 'required autocomplete="off"'),
-          act,"Remove permanently",id,"register");
-        $("dialog [type=submit]").className = "confirmRemove";
+        const body = new FormData();
+        body.set("id", entry.id);
+        body.set("confirmation", code(entry));
+        await mutate(act, body, "register");
         break;
       }
       case "restoreCase": {

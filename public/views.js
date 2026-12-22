@@ -125,7 +125,7 @@ function deletedCases() {
     table("Case|Subject|",deleted.map(x => tr("",sub(x.title,code(x)),h(x.subject),
       '<div class="row deletedActions">' +
       btn("restoreCase:" + x.id,"Restore","archive-restore") +
-      btn("removeCase:" + x.id,"Remove","","removeCase") + "</div>"))) + "</details>";
+      btn("removeCase:" + x.id,"Remove","","removeCase","Remove " + code(x) + " permanently") + "</div>"))) + "</details>";
 }
 function searchKey(value) {
   return String(value ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g," ");

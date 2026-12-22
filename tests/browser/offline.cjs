@@ -311,11 +311,9 @@ const { chromium } = require("playwright-core"),
     await click("deleteCase");
     await submit();
     await click("removeCase:3");
-    await fill("confirmation","wrong");
-    await p.click("dialog [type=submit]");
-    await p.waitForSelector("dialog .error:text('exact case ID')");
-    await fill("confirmation","SK-2026-003");
-    await submit();
+    await p.waitForSelector('[data-do="removeCase:3"]', {state: "detached"});
+    assert.equal(await p.locator("dialog[open]").count(), 0);
+    await p.waitForSelector("#toast:text('Case permanently removed.')");
     await p.reload();
     await p.waitForSelector('main .metrics');
     await click("go:register");
