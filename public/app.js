@@ -91,7 +91,7 @@ const pages = {
 };
 let c,
   cases,
-  view = "overview",
+  view = "register",
   selected,
   zoom = 1,
   noticeTimer,
@@ -142,11 +142,8 @@ async function api(path, body) {
 const isDeleted = x => x.archived === 2;
 async function load(id) {
   cases = await api("");
-  const available = cases.filter(x => !isDeleted(x));
-  const next = available.find(x => x.id == id) || available.find(x => !x.archived) || available[0];
+  const next = cases.find(x => !isDeleted(x) && x.id === id);
   c = next ? await api("/" + next.id) : null;
-  if (c) localStorage.satyaKhojCase = c.id;
-  else localStorage.removeItem("satyaKhojCase");
   selected = null;
   go(c ? "overview" : "register");
 }
@@ -156,7 +153,7 @@ function go(next, focusFile = "") {
   if (viewport?.cid !== c?.id) viewport = null;
   if (streetCase !== c?.id) streetCase = null;
   modal.close();
-  view = next;
+  view = c ? next : "register";
   claimFilter = q = label = day = source = "";
   pageNo = 0;
   zoom = 1;
@@ -165,14 +162,6 @@ function go(next, focusFile = "") {
 }
 function render() {
   disposeMap();
-  if (!c) {
-    $("aside").innerHTML = `<div class="brand">${icon("fingerprint",36)}SatyaKhoj</div><nav>${btn("go:register","Case register","folder-open","active")}</nav>`;
-    $("header").innerHTML = btn("menu","","panel-left","flat","Toggle sidebar") + flex +
-      (sessionEnd ? btn("signout","Sign out","lock-keyhole") : "");
-    main.innerHTML = blank("No cases", "Create a case or restore one below.", btn("new","New case","plus","primary")) + deletedCases();
-    document.title = "Case register · SatyaKhoj";
-    return;
-  }
   const link = (k) =>
     btn(
       "go:" + k,
@@ -185,10 +174,10 @@ function render() {
     );
   $("aside").innerHTML =
     `<div class="brand">${icon("fingerprint", 36)}SatyaKhoj</div>
- <nav>${link("register")}<hr><div class="caption">Active case</div>
+ <nav>${link("register")}${c ? `<hr><div class="caption">Active case</div>
  ${btn("switch", "<span><strong>" + code(c) + "</strong><small>" + h(c.title) + "</small></span>" + icon("chevrons-up-down"), "", "switch")}
  ${["overview", "claims", "vault", "timeline", "analysis", "graph", "assistant"].map(link).join("")}
- <div class="caption section">Verification</div>${["reviews", "report", "audit"].map(link).join("")}</nav>
+ <div class="caption section">Verification</div>${["reviews", "report", "audit"].map(link).join("")}` : ""}</nav>
  <div class="bottom">${btn("help", "Help", "circle-help")}${sessionEnd ? btn("signout","Sign out","lock-keyhole") : ""}</div>`;
   $("header").innerHTML =
     `${btn("menu", "", "panel-left", "flat", "Toggle sidebar")}<div class="crumb">${btn("go:register", "Cases", "", "flat")}${icon("chevron-right", 14)}${view !== "register" ? btn("go:overview", code(c), "", "flat") + icon("chevron-right", 14) : ""}</div><strong>${pages[view][0]}</strong>${flex}
@@ -212,7 +201,7 @@ function render() {
     report,
     audit,
   }[view]();
-  main.innerHTML = `<div class="heading"><div><div class="title"><h1>${h(title)}</h1>${view === "overview" ? caseBadge(c) : ""}</div><div class="sub">${sub}</div></div><div class="row">${actions}</div></div>${c.archived && view !== "register" ? '<div class="notice">Archived case · Read only ' + btn("archive", "Restore case", "archive-restore") + "</div>" : ""}${view === "register" ? "" : fileWarnings()}${html}`;
+  main.innerHTML = `<div class="heading"><div><div class="title"><h1>${h(title)}</h1>${view === "overview" ? caseBadge(c) : ""}</div><div class="sub">${sub}</div></div><div class="row">${actions}</div></div>${c?.archived && view !== "register" ? '<div class="notice">Archived case · Read only ' + btn("archive", "Restore case", "archive-restore") + "</div>" : ""}${view === "register" ? "" : fileWarnings()}${html}`;
   if (view === "overview") draw();
   if(view==="graph") bindGraph();
   if(view==="assistant") bindAsk();

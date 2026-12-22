@@ -31,9 +31,17 @@ const { chromium } = require("playwright-core"),
         await p.locator("form [type=submit]").click();
         await p.waitForSelector("dialog", { state: "hidden" });
       };
+    const openFromRegister = async id => {
+      await p.waitForSelector('main h1:text-is("Case register")')
+      assert.equal(await p.locator('[data-do="switch"], #geo, .dossier').count(), 0)
+      await p.locator('#rows button[data-do="open:' + id + '"]').click()
+    }
+    await p.addInitScript(() => localStorage.setItem('satyaKhojCase','1'))
     await p.goto("http://127.0.0.1:" + process.argv[2] + "/");
+    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     await p.reload()
+    await openFromRegister(1)
     await p.waitForSelector('#geo .town')
     assert.equal(await p.locator('#login,[data-do=signout]').count(),0)
     await click("go:register");
@@ -42,6 +50,7 @@ const { chromium } = require("playwright-core"),
     await fill("subject", "Shreya");
     await fill("incident", "2026-12-21");
     await submit();
+    await openFromRegister(2);
     await click("go:claims");
     await click("claim");
     await fill("body", "I was at Mumbai from 8 PM to 10 PM.");

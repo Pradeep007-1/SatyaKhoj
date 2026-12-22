@@ -20,7 +20,7 @@ async function startWorkspace(){
  const data=await authRequest('session')
  if(!data.user)return returnToLogin()
  rememberSession(data)
- await load(localStorage.satyaKhojCase)
+ await load()
 }
 async function signOut(){
  await authRequest('logout',new FormData())
