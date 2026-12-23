@@ -65,6 +65,13 @@ function caseBadge(x) {
 function badge(k) {
   return `<span class="badge ${k}">${icon(statuses[k][1], 14)}${statuses[k][0]}</span>`;
 }
+function eventCategory(e) {
+  return /^(?:(?:incoming|outgoing|missed|received|dialled|dialed) )?call$/i.test(e.type)
+    ? "Call history" : e.type;
+}
+function eventDescription(e) {
+  return eventCategory(e) === e.type ? e.detail : [e.type, e.detail].filter(Boolean).join(" · ");
+}
 const kindIcon = (e) =>
   ({
     gps: "map-pin",
@@ -81,6 +88,8 @@ const pages = {
   overview: ["Case overview", "layout-dashboard"],
   claims: ["Statements", "quote"],
   vault: ["Evidence vault", "hard-drive"],
+  cdr: ["CDR analysis", "phone"],
+  wifi: ["Wi-Fi / DHCP", "wifi"],
   timeline: ["Timeline", "chart-gantt"],
   analysis: ["Contradictions", "triangle-alert"],
   graph: ["Evidence graph", "network"],
@@ -189,7 +198,7 @@ function render() {
     `${brandMarkup}
  <nav>${link("register")}<hr><div class="caption">Active case</div>
  ${btn("switch", "<span><strong>" + code(c) + "</strong><small>" + h(c.title) + "</small></span>" + icon("chevrons-up-down"), "", "switch")}
- ${["overview", "claims", "vault", "timeline", "analysis", "graph", "assistant"].map(link).join("")}
+ ${["overview", "claims", "vault", "timeline", "cdr", "wifi", "analysis", "graph", "assistant"].map(link).join("")}
  <div class="caption section">Verification</div>${["reviews", "report", "audit"].map(link).join("")}</nav>
  <div class="bottom">${btn("help", "Help", "circle-help")}${sessionEnd ? btn("signout","Sign out","lock-keyhole") : ""}</div>`;
   $("header").innerHTML =
@@ -209,13 +218,15 @@ function render() {
     claims: statements,
     vault,
     timeline,
-    analysis, graph: graphView, assistant: askView,
+    cdr: cdrView, wifi: wifiView, analysis, graph: graphView, assistant: askView,
     reviews,
     report,
     audit,
   }[view]();
   main.innerHTML = `<div class="heading"><div><div class="title"><h1>${h(title)}</h1>${view === "overview" ? caseBadge(c) : ""}</div><div class="sub">${sub}</div></div><div class="row">${actions}</div></div>${c.archived && view !== "register" ? '<div class="notice">Archived case · Read only ' + btn("archive", "Restore case", "archive-restore") + "</div>" : ""}${view === "register" ? "" : fileWarnings()}${html}`;
   if (view === "overview") draw();
+  if(view==="cdr") bindCDR();
+  if(view==="wifi") bindWifi();
   if(view==="graph") bindGraph();
   if(view==="assistant") bindAsk();
   if ($("#assist")) refreshLeads();

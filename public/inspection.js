@@ -44,7 +44,7 @@ function plotEvents(list) {
   let range = end - start,
     lanes = new Map();
   for (const e of list) {
-    const name = e.type,
+    const name = eventCategory(e),
       percent = ((Date.parse(e.stamp + "Z") - start) * 100) / range;
     if (!lanes.has(name)) lanes.set(name, new Map());
     const points = lanes.get(name),
@@ -66,7 +66,7 @@ function plotEvents(list) {
   let rows = [...lanes]
     .map(
       ([name, pts]) =>
-        `<div class="lane"><div>${icon(kindIcon({ type: name }), 15)}${h(name)}</div><div class="ruler">${[...pts.values()].map(({ e, percent }) => `<button class="tick ${result(e, claimFilter)}" data-do="event:${e.id}" style="left:${percent}%" title="${h(time(e.stamp) + " · " + e.detail)}"></button>`).join("")}</div></div>`,
+        `<div class="lane"><div>${icon(kindIcon({ type: name }), 15)}${h(name)}</div><div class="ruler">${[...pts.values()].map(({ e, percent }) => `<button class="tick ${result(e, claimFilter)}" data-do="event:${e.id}" style="left:${percent}%" title="${h(time(e.stamp) + " · " + eventDescription(e))}"></button>`).join("")}</div></div>`,
     )
     .join("");
   root.innerHTML = `<div class="bar"><h2>Activity by source</h2>${flex}<small>Points may overlap</small></div><div class="scroll"><div class="plot"><div class="lane"><small>${dt(list[0].stamp)}</small><div class="axis">${ticks}</div></div>${rows}</div></div>`;

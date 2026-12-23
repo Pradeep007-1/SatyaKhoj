@@ -12,6 +12,7 @@ function show(
   id = "",
   dest = view,
 ) {
+  modal.querySelector("audio")?.pause();
   modal.innerHTML = `<form><div class="bar"><h2>${title}</h2>${flex}${btn("close", "", "x", "flat", "Close")}</div><div class="inside">${content}<div class="error" role="alert"></div></div>${action ? "<footer>" + btn("close", "Cancel") + '<button class="primary" type="submit">' + save + "</button></footer>" : ""}</form>`;
   if (!modal.open) modal.showModal();
   modal.scrollTop = 0;
@@ -32,7 +33,7 @@ async function mutate(action, body, dest) {
   const b = $("dialog [type=submit]");
   if (b) b.disabled = true;
   const progress = $("dialog #progress");
-  if (progress && action==="import") progress.textContent = "Uploading and extracting records…";
+  if (progress && action==="import") progress.textContent = body.has("audioLanguage") ? "Transcribing locally and checking claims… Keep this window open." : "Checking files and extracting records…";
   try {
     const result = await api(action === "new" ? "" : "/" + target.id + "/" + action, body);
     if (action === "deleteCase" || action === "removeCase") {
@@ -46,18 +47,23 @@ async function mutate(action, body, dest) {
       toast(action === "removeCase" ? "Case permanently removed." : "Case moved to Deleted cases.");
       return;
     }
+    const previous = new Set((c?.files||[]).map(f=>f.id));
     c = result;
     localStorage.satyaKhojCase = c.id;
     cases = await api("");
     selected = null;
     go(dest);
+    if(action==="import") {
+      const sound=files().find(f=>!previous.has(f.id) && soundRows(f.id).length);
+      if(sound){openAudio(sound);toast("Audio saved · SHA-256 matched");return}
+    }
     toast(
       action === "verifyAll"
         ? c.audit[0].detail
         : action === "verify"
           ? c.audit[0].action
           : action === "import"
-            ? (c.undated?.length ? "Evidence added. Check Details for undated records." : "Evidence added. Timeline updated.")
+            ? (c.undated?.some(e=>!e.audio && !e.site) ? "Evidence added. Check Details for undated records." : "Evidence added. Timeline updated.")
             : "Saved.",
     );
   } catch (err) {
@@ -113,7 +119,8 @@ function attribution(f = {}) {
 function uploader() {
   show(
     "Import evidence",
-    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CSV, JSON, TXT, SMS XML · EML, MSG, MBOX<br>JPG, JPEG, PNG, WebP, BMP, TIFF<br>MP4, MOV, AVI, MKV, WebM · 12 MB total</small><input type="file" name="files" multiple required accept=".csv,.json,.txt,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.eml,.msg,.mbox,.xml,.mp4,.mov,.avi,.mkv,.webm"></label>
+    `<label class="drop">${icon("file-up", 26)}<b>Select files or drop them here</b><small>CDR (CSV, XLS, XLSX) · CSV, JSON, TXT, SMS XML · EML, MSG, MBOX<br>JPG, JPEG, PNG, WebP, BMP, TIFF<br>MP4, MOV, AVI, MKV, WebM · MP3, WAV, M4A · 12 MB total</small><input type="file" name="files" multiple required accept=".mp3,.wav,.m4a,.csv,.xls,.xlsx,.json,.txt,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.eml,.msg,.mbox,.xml,.mp4,.mov,.avi,.mkv,.webm"></label>
+ <fieldset id="audioOptions" hidden disabled><label>Recording language<select name="audioLanguage"><option value="">Auto-detect</option><option value="hi">Hindi</option><option value="en">English</option></select></label><small>One recording up to 5 minutes. Check the transcript before confirming a statement.</small></fieldset>
  <fieldset id="clipOptions" hidden disabled>
  <label>Sample every (seconds)<input name="frameInterval" type="number" min="1" max="120" step="1" value="5" required></label>
  <label>Video start · ${timezone(c.zone)} (optional)<input name="videoStart" type="datetime-local" step="1"></label>
@@ -127,7 +134,7 @@ ${c.incident} 20:31,Outgoing call,,42 s</pre>For maps, include latitude and long
     "import",
     "Register evidence",
     "",
-    "vault",
+    view==="cdr" ? "cdr" : "vault",
   );
   const d = $(".drop");
   const input = d.querySelector("input");
@@ -159,6 +166,7 @@ function extractedFields(e) {
 function inspectUndated(id) {
   const e = c.undated.find(x => x.id === id);
   if (!e) return;
+  if(e.audio && !e.failed)return openAudio(file(e.fid),e.id);
   show("Source inspection", "<h3>"+h(e.detail)+"</h3>"+
     '<p>No usable absolute time. Excluded from timeline comparisons.</p>'+
     (e.failed ? "<p>Hash mismatch</p>" : "")+
@@ -174,7 +182,7 @@ function inspectEvent(e) {
  <p>${h(e.location || e.type)} · ${h(f.device)} · ${e.linked ? "Linked" : "Unlinked"}</p>
  ${e.ocr ? '<p>Reviewed transcription' + (e.amount ? ' · Amount ' + h(e.amount) : '') + '</p>' : ''}
  ${(e.mapPlace||e.lat!=null)&&!e.failed?btn("mapFile:"+e.id,"View map","map","text"):""}${sourceFacts(e)}<small>Recorded · ${h(e.original)}<br>Corrected · ${stamp(e.stamp)} ${timezone(c.zone)} (${f.correction} s)</small>
- ${extractedFields(e)}${leadNotes(e)}<hr><div class="cap">Source record</div>${btn("file:" + f.id, h(f.name + " · " + e.ref), "file-text", "text")}${e.ocr ? '<h3>Unedited OCR</h3>' : ''}${e.content ? "" : "<pre>"+h(e.raw)+"</pre>"}
+ ${e.cdr?.reference ? btn("undated:"+e.cdr.reference,"View tower reference","file-search","text") : ""}${extractedFields(e)}${leadNotes(e)}<hr><div class="cap">Source record</div>${btn("file:" + f.id, h(f.name + " · " + e.ref), "file-text", "text")}${e.ocr ? '<h3>Unedited OCR</h3>' : ''}${e.content ? "" : "<pre>"+h(e.raw)+"</pre>"}
  ${claims()
    .map(
      (a) =>
@@ -190,6 +198,15 @@ function reason(e, a) {
     return "The coordinates are far from the recorded place. Check the source.";
   if (r === "outside") return "Outside " + period(a) + ".";
   if (r === "unlinked") return "No confirmed link to this subject.";
+  if (e.cdr && a.kind === "At location") {
+    const d = e.cdr, km = d.distanceKm?.[a.id];
+    if (d.issue) return d.issue;
+    if (!d.coords) return (d.basis || "No tower coordinates") + ". Check the cell site list.";
+    if (km == null) return "Check the call type and claimed city. No reliable tower comparison.";
+    return towerLabel(e, a) + ". " + (r === "conflict"
+      ? "Beyond the " + d.threshold + " km review threshold. Verify the serving cell and subscriber."
+      : "A nearby tower cannot confirm presence.") + " Tower coordinates are not handset GPS.";
+  }
   if (e.distances?.[a.id] != null)
     return (
       e.distances[a.id] +
@@ -221,6 +238,8 @@ function inspectClaim(a) {
     a.id,
     "reviews",
   );
+  const clip=(c.undated||[]).find(e=>e.audio && !e.failed && a.ref===soundRef(e));
+  if(clip)$("dialog blockquote,dialog h3")?.insertAdjacentHTML("afterend",btn("undated:"+clip.id,"Listen to source","play","text"));
   if (a.review && $("dialog [name=decision]")) {
     $("dialog [name=decision]").value=a.review.decision;
     $("dialog [name=note]").value=a.review.note || "";
@@ -235,7 +254,7 @@ function search() {
   const arr = [
     ...c.claims.map((a) => ["detail:" + a.id, a.body, "quote"]),
     ...c.files.map((f) => ["file:" + f.id, f.name, "files"]),
-    ...(c.undated || []).map(e => ["undated:"+e.id, "No time · "+e.detail, "file-text", recordText(e)]),
+    ...(c.undated || []).map(e => ["undated:"+e.id, (e.audio?e.ref+" · ":"No time · ")+e.detail, "file-text", recordText(e)]),
     ...c.events.map((e) => [
       "event:" + e.id,
       time(e.stamp) + " · " + e.detail + " " + e.location,
@@ -410,6 +429,7 @@ document.addEventListener("click", async (ev) => {
       case "suggest":
         await runExtraction();
         break;
+      case "audio": openAudio(f);break;
       case "file":
         inspectFile(f);
         break;

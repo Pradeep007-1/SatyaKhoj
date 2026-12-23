@@ -4,7 +4,7 @@ shapes["messages-square"]='<path d="M4 4h13v10H9l-5 4zM10 17h6l4 4V8"/>';
 
 function sourceRows(events,evidence={}){
  if(!events.length)return '<p>No matching records.</p>';
- return events.map(e=>'<button type="button" class="sourceRow" data-do="event:'+e.id+'"><span>'+h(stamp(e.stamp))+' · '+h(e.type)+(evidence[e.id]?' · '+h(evidence[e.id]):'')+(e.linked?'':' · Unlinked')+'</span><strong>'+h([e.location,e.detail,e.amount].filter(Boolean).join(' · ').slice(0,320))+'</strong><small>'+h(file(e.fid).name+' · '+e.ref)+' ↗</small></button>').join('')
+ return events.map(e=>'<button type="button" class="sourceRow" data-do="event:'+e.id+'"><span>'+h(stamp(e.stamp))+' · '+h(eventCategory(e))+(evidence[e.id]?' · '+h(evidence[e.id]):'')+(e.linked?'':' · Unlinked')+'</span><strong>'+h([e.location,eventDescription(e),e.amount].filter(Boolean).join(' · ').slice(0,320))+'</strong><small>'+h(file(e.fid).name+' · '+e.ref)+' ↗</small></button>').join('')
 }
 function askView(){
  return ['Case assistant',h(c.subject)+' · '+code(c),'',
@@ -70,7 +70,21 @@ function bindGraph(){
   if(e.linked)edge(node('Subject',c.subject,e),device,e)
   else edge(node('Attribution','Unlinked',e),device,e)
   edge(device,src,e)
-  edge(src,node('Record type',e.type,e),e)
+  edge(src,node('Record type',eventCategory(e),e),e)
+  if(e.cdr){
+    const d=e.cdr
+    const numbers=[...new Set([d.a,d.b,d.line,d.peer].filter(Boolean))].map(n=>node('Number',n,e))
+    for(const n of numbers)edge(src,n,e)
+    if(d.a && d.b)edge(node('Number',d.a,e),node('Number',d.b,e),e)
+    if(d.line && d.peer)edge(node('Number',d.line,e),node('Number',d.peer,e),e)
+    const handset=node('IMEI',d.imei,e),sim=node('IMSI',d.imsi,e)
+    edge(handset,sim,e)
+    for(const k of [handset,sim]){
+      edge(src,k,e)
+      if(d.line)edge(node('Number',d.line,e),k,e)
+    }
+    if(d.cell)edge(src,node('Cell site',[d.network,d.area,d.cell].filter(Boolean).join(' / '),e),e)
+  }
   if(['Message','Email'].includes(e.type)){
     edge(src,node('Sender',e.source,e),e)
     edge(src,node('Recipient',e.metadata?.Receiver || e.metadata?.Headers?.to,e),e)
@@ -135,6 +149,9 @@ function bindAmount(form, prefix = "") {
 async function reviewImages(input) {
   const form=input.form, save=form.querySelector('[type=submit]'), panel=form.querySelector('#imageReview')
   const files=Array.from(input.files)
+  const sounds=files.filter(f=>/\.(mp3|m4a|wav)$/i.test(f.name))
+  const soundOptions=form.querySelector("#audioOptions")
+  soundOptions.hidden=soundOptions.disabled=!sounds.length
   const videos=files.filter(f=>/\.(mp4|mov|avi|mkv|webm)$/i.test(f.name))
   const controls=form.querySelector('#clipOptions')
   controls.hidden=controls.disabled=!videos.length
@@ -148,6 +165,11 @@ async function reviewImages(input) {
   panel.hidden=true
   save.disabled=false
   input.setCustomValidity('')
+  if(sounds.length>1){
+    input.setCustomValidity("Import one recording at a time.")
+    input.reportValidity()
+    return
+  }
   if(videos.length>1 || files.length>16){
     input.setCustomValidity('Choose at most 16 files, including one video.')
     input.reportValidity()

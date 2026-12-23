@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS claims (
 CREATE TABLE IF NOT EXISTS files (
  id INTEGER PRIMARY KEY, cid INTEGER REFERENCES cases, name TEXT, sha TEXT, content BLOB,
  device TEXT, linked INTEGER, correction INTEGER DEFAULT 0, skipped TEXT, archived INTEGER DEFAULT 0,
+ classification TEXT DEFAULT 'UNKNOWN', provenance TEXT DEFAULT '',
  UNIQUE(cid,sha));
 CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY, fid INTEGER REFERENCES files, data TEXT);
@@ -90,10 +91,14 @@ def prepare_import(case, uploads, form, extract):
     results = []
     seen = {f['sha'] for f in rows('SELECT sha FROM files WHERE cid=?',case['id'])}
     db().commit()
-    count = images = videos = size = 0
+    from audio_evidence import MIME, prepare_drafts
+    count = images = videos = size = audio_count = 0
     for index, upload in enumerate(uploads):
         name = upload.filename
         ext = suffix(name)
+        audio_count += ext in MIME
+        if audio_count>1:
+            raise ValueError('Import one recording at a time.')
         images += ext in IMAGES
         videos += ext in VIDEOS
         if images > 6 or videos > 1:
@@ -105,7 +110,10 @@ def prepare_import(case, uploads, form, extract):
         seen.add(sha)
         prefix = f'image{index}_'
         try:
-            if prefix+'digest' in form:
+            if ext in MIME:
+                parsed=extract(name,data,case['zone'],audio_language=form.get('audioLanguage',''))
+                prepare_drafts(parsed,case['incident'])
+            elif prefix+'digest' in form:
                 fields = {k[len(prefix):]:v for k,v in form.items() if k.startswith(prefix)}
                 parsed = image_record(name,data,fields)
             else:
@@ -121,10 +129,18 @@ def prepare_import(case, uploads, form, extract):
     return results
 
 
-def store_file(c,name,data,device,linked,parsed):
-    fid=insert_id("""INSERT INTO files(cid,name,sha,content,device,linked,skipped)
-        VALUES(?,?,?,?,?,?,?)""",(c['id'],name,parsed['sha'],data,device,linked,json.dumps([parsed['skip'],parsed['errors']])))
+CLASSIFICATIONS = ('REAL', 'SYNTHETIC', 'UNKNOWN')
+
+def store_file(c,name,data,device,linked,parsed,classification='UNKNOWN',provenance=''):
+    cls = classification if classification in CLASSIFICATIONS else 'UNKNOWN'
+    fid=insert_id("""INSERT INTO files(cid,name,sha,content,device,linked,skipped,classification,provenance)
+        VALUES(?,?,?,?,?,?,?,?,?)""",(c['id'],name,parsed['sha'],data,device,linked,json.dumps([parsed['skip'],parsed['errors']]),cls,provenance[:500]))
     db().executemany("INSERT INTO events(fid,data) VALUES(?,?)",[(fid,json.dumps(e)) for e in parsed['events']])
+    stored=db().execute('SELECT content FROM files WHERE id=?',(fid,)).fetchone()
+    actual=hashlib.sha256(stored['content']).hexdigest()
+    if actual!=parsed['sha']:
+        raise ValueError('Stored bytes differ from upload. Import cancelled.')
+    db().execute('INSERT INTO checks VALUES(?,?,?)',(fid,now(),actual))
     return fid,len(parsed['events'])
 
 from ingest import assess_coordinates, enrich, aliases,city,distance
@@ -139,6 +155,9 @@ def compare(a,e):
     if e.get('inferredFrom'):return 'context'
     typ=e['type'].casefold()
     if a['kind']=='At location':
+        if e.get('cdr'):
+            from cdr import compare_site
+            return compare_site(a,e)
         if typ not in ('location','gps','wifi','wi-fi') or not e['location']:
             return 'context'
         if e.get('inconsistent'):return 'context'
@@ -184,7 +203,9 @@ def dossier(cid):
     summary=rows(PROGRESS.format(where='WHERE c.id=?'),cid)[0]
     c['stage']=progress(summary)
     c['conclusion']=next(iter(rows('SELECT * FROM conclusions WHERE cid=?',cid)),None)
-    c['files']=rows("""SELECT f.id,name,sha,device,linked,correction,skipped,archived,length(content) AS size,
+    c['files']=rows("""SELECT f.id,name,sha,device,linked,correction,skipped,archived,
+        coalesce(classification,'UNKNOWN') AS classification, coalesce(provenance,'') AS provenance,
+        length(content) AS size,
         (SELECT count(*) FROM events WHERE fid=f.id) AS total FROM files f WHERE cid=? ORDER BY id""",cid)
     checks={row['fid']:row for row in rows('SELECT checks.* FROM checks JOIN files ON files.id=checks.fid WHERE files.cid=?',cid)}
     failed=set()
@@ -213,12 +234,17 @@ def dossier(cid):
             named=city(r['location'])
             if named and distance((r['lat'],r['lon']),named[:2])>50+(r.get('accuracy') or 0)/1000:
                 r['inconsistent']=True
-        r['results']={str(a['id']):compare(a,r) for a in claims if not a['archived']}
         events.append(r)
+    from cdr import resolve_sites
+    resolve_sites(events,undated)
+    for r in events:
+        r['results']={str(a['id']):compare(a,r) for a in claims if not a['archived']}
     annotate(events)
     from pin_lookup import add_references
     add_references(claims,events)
     events.sort(key=lambda x:x['stamp'])
+    from audio_evidence import preview_audio
+    preview_audio(events,undated,compare)
     grouped={f['id']:[] for f in c['files']}
     for e in events:grouped[e['fid']].append(e)
     for f in c['files']:
@@ -232,6 +258,19 @@ def dossier(cid):
             mentions=list(dict.fromkeys(v for e in items for v in e.get('entities',{}).get('place',[])))[:6],
             pins=sum(e['lat'] is not None for e in items),
             conflicts=sum('conflict' in e['results'].values() for e in items))
+    for f in c['files']:
+        f['detected']=[]
+    file_by_id={f['id']:f for f in c['files']}
+    for e in events+undated:
+        kinds=file_by_id[e['fid']]['detected']
+        kind='CDR' if e.get('cdr') else 'Wi-Fi / DHCP' if e.get('wifi') else display_type(e)
+        if len(kinds)<6 and kind not in kinds:
+            kinds.append(kind)
+    if any(e.get('wifi') for e in events):
+        from wifi import correlate_wifi
+        c['wifiSummary'] = correlate_wifi(events)
+    else:
+        c['wifiSummary'] = None
     c['reviews']=rows("SELECT * FROM reviews WHERE cid=? ORDER BY id DESC",cid)
     for a in claims:
         results=[e['results'].get(str(a['id'])) for e in events]
@@ -271,6 +310,12 @@ def register(app,extract):
 
     with app.app_context(),db():
         db().executescript(SCHEMA)
+        if not app.config.get("POSTGRES_URL"):
+            cols={r['name'] for r in db().execute('PRAGMA table_info(files)')}
+            if 'classification' not in cols:
+                db().execute("ALTER TABLE files ADD COLUMN classification TEXT DEFAULT 'UNKNOWN'")
+            if 'provenance' not in cols:
+                db().execute("ALTER TABLE files ADD COLUMN provenance TEXT DEFAULT ''")
 
     @app.errorhandler(ValueError)
     def bad(err):return jsonify(error=str(err)),400
@@ -327,6 +372,17 @@ def register(app,extract):
     def original(cid,fid):
         f=get('files',fid,cid)
         return send_file(io.BytesIO(f['content']),mimetype='application/octet-stream',download_name=f['name'],as_attachment=True)
+
+    @app.get('/api/cases/<int:cid>/audio/<int:fid>')
+    def play_audio(cid,fid):
+        from audio_evidence import MIME
+        f=get('files',fid,cid)
+        mime=MIME.get(f['name'].rsplit('.',1)[-1].lower())
+        if not mime or f['archived']:
+            abort(404)
+        if hashlib.sha256(f['content']).hexdigest()!=f['sha']:
+            abort(409)
+        return send_file(io.BytesIO(f['content']),mimetype=mime,conditional=True)
 
     @app.post('/api/cases/<int:cid>/extract')
     def extract_claims(cid):
@@ -450,25 +506,55 @@ def register(app,extract):
                     db().execute("INSERT INTO claims(cid,body,kind,place,start,\"end\",ref) VALUES(?,?,?,?,?,?,?)",
                         (cid,body,kind,value('place') if kind=='At location' else '',start.isoformat(),end.isoformat(),field('ref',False)))
                     log(cid,actor,'Statement confirmed',body)
+            elif action=='audioNote':
+                eid=int(field('id'))
+                row=db().execute('''SELECT e.data,f.name,f.sha,f.content FROM events e JOIN files f ON e.fid=f.id
+                   WHERE e.id=? AND f.cid=? AND f.archived=0''',(eid,cid)).fetchone()
+                if not row:
+                    abort(404)
+                event=json.loads(row['data'])
+                if not event.get('audio') or hashlib.sha256(row['content']).hexdigest()!=row['sha']:
+                    raise ValueError('Check the original recording before annotating.')
+                note=field('note',False)
+                if len(note)>1000:
+                    raise ValueError('Use up to 1,000 characters.')
+                event['audio'].update(note=note,bookmark=field('bookmark')=='1')
+                db().execute('UPDATE events SET data=? WHERE id=?',(json.dumps(event),eid))
+                log(cid,actor,'Audio annotation saved',row['name']+' · '+event['ref'])
             elif action=='claim':
                 start,end=[datetime.fromisoformat(field(k)) for k in ('start','end')]
                 kind=field('kind')
                 if start.tzinfo or end.tzinfo or start>=end or kind not in ('At location','Outgoing call','No outgoing calls'):
                     raise ValueError('Select a valid claim and an end after the start.')
                 body=field('body')
+                reference=field('ref',False)
+                if field('audioEvent',False):
+                    eid=int(field('audioEvent'))
+                    row=db().execute('''SELECT e.data,e.fid,f.name,f.sha,f.content FROM events e JOIN files f ON e.fid=f.id
+                        WHERE e.id=? AND f.cid=? AND f.archived=0 AND f.linked=1''',(eid,cid)).fetchone()
+                    if not row or hashlib.sha256(row['content']).hexdigest()!=row['sha']:
+                        raise ValueError('Check the recording and subject link.')
+                    segment=json.loads(row['data'])
+                    if not segment.get('audio') or not segment['raw']:
+                        raise ValueError('Select a transcript segment.')
+                    reference=f"F-{row['fid']:02} · {row['name']} · {segment['ref']} · E-{eid}"
                 db().execute("INSERT INTO claims(cid,body,kind,place,start,\"end\",ref) VALUES(?,?,?,?,?,?,?)",
-                   (cid,body,kind,field('place',kind=='At location'),start.isoformat(),end.isoformat(),field('ref',False)))
+                   (cid,body,kind,field('place',kind=='At location'),start.isoformat(),end.isoformat(),reference))
                 log(cid,actor,'Statement recorded',body)
             elif action=='transcribe':
-                store_file(c,name,data,field('device',False) or name,int(field('linked')=='1'),parsed)
+                cls=field('classification',False).upper() or 'UNKNOWN'
+                prov=field('provenance',False)
+                store_file(c,name,data,field('device',False) or name,int(field('linked')=='1'),parsed,cls,prov)
                 log(cid,actor,'Image transcription confirmed',name)
             elif action=='import':
+                cls=field('classification',False).upper() or 'UNKNOWN'
+                prov=field('provenance',False)
                 for name,data,parsed,reviewed in prepared:
                     device=field('device',False) or name
-                    fid,total=store_file(c,name,data,device,int(field('linked')=='1'),parsed)
+                    fid,total=store_file(c,name,data,device,int(field('linked')=='1'),parsed,cls,prov)
                     if reviewed:
                         log(cid,actor,'Image transcription confirmed',name)
-                    log(cid,actor,'Evidence registered',f'{name} · {total} records · '+device)
+                    log(cid,actor,'Evidence registered',f'{name} · {total} records · {cls} · '+device)
             elif action in ('verifyAll','verify'):
                 scope='cid=? AND archived=0' if action=='verifyAll' else 'cid=? AND id=?'
                 args=(cid,) if action=='verifyAll' else (cid,int(field('id')))

@@ -62,7 +62,7 @@ function statements() {
   ];
 }
 function rules() {
-  return '<details class="panel help"><summary>How comparisons work</summary><p>Only linked records from the start time up to, but excluding, the end time count. GPS and Wi-Fi place names must match exactly, ignoring capitalization. Each reading covers one moment. For GPS without a place label, a fix more than 50 km from a recognised Indian city centre flags a possible conflict after allowing for reported accuracy. Nearby fixes alone cannot confirm presence.</p><p>An outgoing call can contradict a denial. Missing records prove nothing. Conflicts take priority. Reviewer decisions stay separate.</p></details>';
+  return '<details class="panel help"><summary>How comparisons work</summary><p>Only linked records from the start time up to, but excluding, the end time count. GPS and Wi-Fi place names must match exactly, ignoring capitalization. Each reading covers one moment. For GPS without a place label, a fix more than 50 km from a recognised Indian city centre flags a possible conflict after allowing for reported accuracy. Nearby fixes alone cannot confirm presence.</p><p>A linked CDR can flag a potential conflict when its tower is over 100 km from the claimed city centre. This review threshold does not describe coverage. A tower cannot establish the location of a person. Missed calls and unresolved sites do not count for this check.</p><p>An outgoing call can contradict a denial. Missing records prove nothing. Conflicts take priority. Reviewer decisions stay separate.</p></details>';
 }
 function vault() {
   return [
@@ -80,7 +80,7 @@ function vault() {
                 "file:" + f.id,
                 col(
                   "file-text",
-                  sub(f.name, f.brief?.types.join(", ") || "F-" + pad(f.id)) +
+                  sub(f.name, "F-" + pad(f.id) + " · " + (f.detected?.join(", ") || f.brief?.types.join(", ") || (f.archived ? "Archived" : "Undated"))) +
                     verification(f),
                 ),
                 h(
@@ -99,11 +99,11 @@ function vault() {
                       dateSpan(f.brief),
                     )
                   : "—",
-                f.total + ((c.undated || []).some(e=>e.fid===f.id) ? " · Undated records" : "") +
+                f.total + (soundRows(f.id).length ? " segments" : (c.undated || []).some(e=>e.fid===f.id) ? " · Undated records" : "") +
                   (JSON.parse(f.skipped)[0]
                     ? " · " + JSON.parse(f.skipped)[0] + " skipped"
                     : ""),
-                btn("file:" + f.id, "Details", "file-search"),
+                soundRows(f.id).length && f.verified!==false ? btn("audio:"+f.id,"Listen","play") : btn("file:" + f.id, "Details", "file-search"),
               ),
             ),
           )
@@ -207,7 +207,7 @@ function filterRows() {
           e.location,
           e.region,
           e.locality,
-          e.type,
+          e.type, eventCategory(e),
           e.stamp,
           e.ref,
           file(e.fid).name,
@@ -219,7 +219,7 @@ function filterRows() {
       tr(
         "event:" + e.id,
         sub(time(e.stamp), dt(e.stamp)),
-        col(kindIcon(e), sub(e.type, e.detail)),
+        col(kindIcon(e), sub(eventCategory(e), eventDescription(e))),
         h((e.mentioned ? "Mentions " : "") + (e.location || "—")) +
           (e.region ? "<small>" + h(e.region) + "</small>" : "") +
           (e.inconsistent
@@ -284,6 +284,11 @@ function filterRows() {
         "</div>"
       : "";
 }
+function towerLabel(e, a) {
+  const d = e.cdr;
+  return "Tower " + (d.cell || "") + (d.near ? " near " + d.near : "") +
+    " · " + d.distanceKm[a.id] + " km from " + a.place + " centre";
+}
 function evidenceList(a, print = false) {
   let arr = links(a);
   return arr.length
@@ -296,7 +301,9 @@ function evidenceList(a, print = false) {
             a.start.slice(0, 10) !== a.end.slice(0, 10)
               ? stamp(e.stamp)
               : time(e.stamp),
-            h(e.location || e.detail),
+            e.cdr?.distanceKm?.[a.id] != null
+              ? sub(towerLabel(e,a), "Tower site only · " + e.type)
+              : h(e.location || e.detail),
             print
               ? h(file(e.fid).name + " · " + e.ref)
               : btn(
@@ -311,7 +318,7 @@ function evidenceList(a, print = false) {
     : '<p class="empty">No comparable records within this window.</p>';
 }
 function card(a, print = false) {
-  return `<section class="panel"><div class="pad"><div class="row"><code>${ref(a)}</code>${badge(a.status)}${flex}${print ? "" : btn("detail:" + a.id, c.conclusion ? "View" : "Review", "arrow-right")}</div><h3>“${h(a.body)}”</h3><small>${period(a)} · ${h(a.ref)} · ${h(a.place || a.kind)}</small>${a.review ? "<p>" + h(a.review.decision + " · " + a.review.reviewer + (a.review.note ? " — " + a.review.note : "")) + "</p>" : ""}</div>${evidenceList(a, print)}</section>`;
+  return `<section class="panel"><div class="pad"><div class="row"><code>${ref(a)}</code>${badge(a.status)}${flex}${print ? "" : btn("detail:" + a.id, c.conclusion ? "View" : "Review", "arrow-right")}</div><h3>“${h(a.body)}”</h3><small>${period(a)}${a.ref ? " · " + h(a.ref) : ""} · ${h(a.place || a.kind)}</small>${a.review ? "<p>" + h(a.review.decision + " · " + a.review.reviewer + (a.review.note ? " — " + a.review.note : "")) + "</p>" : ""}</div>${evidenceList(a, print)}</section>`;
 }
 function analysis() {
   return [
@@ -395,7 +402,14 @@ function reportText() {
        "</code></div>",
    )
    .join("")}
- <p>Verify device use, place names and clock corrections. Missing records cannot confirm a statement.</p>`;
+ ${c.wifiSummary ? '<h2>Wi-Fi &amp; DHCP summary</h2><div class="panel pad"><p>' +
+   h(c.wifiSummary.totalRecords + " records · " + c.wifiSummary.uniqueDevices + " unique MACs · " +
+     c.wifiSummary.sharedPublicIps.length + " shared public IP(s) (NAT) · " +
+     c.wifiSummary.reassignedIps.length + " reassigned private IP(s) · " +
+     c.wifiSummary.randomizedMacs.length + " randomised MAC(s) · " +
+     c.wifiSummary.overlappingLeases.length + " overlapping lease(s)") +
+   '</p><small>An IP or MAC address does not identify a person. Verify NAT sharing, DHCP reassignment and clock skew.</small></div>' : ""}
+ <p>Verify device use, place names and clock corrections. Missing records cannot confirm a statement. A SHA-256 hash verifies byte integrity only — it does not independently prove authenticity or lawful acquisition.</p>`;
 }
 function report() {
   return [

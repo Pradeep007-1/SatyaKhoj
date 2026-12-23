@@ -1544,3 +1544,33 @@ dialog footer { flex-wrap: wrap; }
 
 .extracted dd { white-space: pre-wrap; overflow-wrap: anywhere; }
 #clipOptions[hidden] { display: none; }
+
+#cdrFilters {
+  align-items: end;
+  gap: 16px;
+}
+#cdrFilters label {
+  display: grid;
+  gap: 6px;
+  font-weight: 550;
+  flex: 1 1 175px;
+  min-width: 0;
+}
+#cdrFilters select, #cdrFilters input {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+#cdrResults .bar { flex-wrap: wrap; }
+#cdrResults .leaflet-container { background: #add3e1; }
+
+.soundControls { position:sticky; top:0; background:white; z-index:2; padding:10px 0; }
+.soundControls audio { width:100%; margin-bottom:8px; }
+.soundRow { border-top:1px solid #dbe5ea; padding:15px 0; overflow-wrap:anywhere; }
+.soundRow .jump { font-variant-numeric:tabular-nums; color:#086c69; }
+.soundRow details { margin:10px 0; }
+.soundRow textarea { margin-bottom:6px; }
+.soundRow button[aria-pressed=true], #marks[aria-pressed=true] { background:#086c69; color:white; }
+.soundRow small { display:block; margin:5px 0; }
+
+.soundRow .text { display:flex; margin:6px 0; text-align:left; white-space:normal; }
