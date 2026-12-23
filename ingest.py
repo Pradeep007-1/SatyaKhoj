@@ -219,13 +219,17 @@ def suggest_types(events):
                 e['suggestedType']=tuple(EXAMPLES)[best]
 
 
-def extract(name, data, offset, *, interval=5, video_start=''):
+def extract(name, data, offset, *, interval=5, video_start='', audio_language=''):
     if not data or len(data) > 12*1024**2:
         raise EvidenceError('Choose a nonempty file under 12 MB.')
     from media import suffix
     ext=suffix(name)
     try:
-        parsed = _extract(name, data, offset, interval, video_start, ext)
+        from audio_evidence import MIME, audio_extract
+        if ext in MIME:
+            parsed = audio_extract(name,data,ext,audio_language)
+        else:
+            parsed = _extract(name, data, offset, interval, video_start, ext)
         if len(json.dumps(parsed, ensure_ascii=False, allow_nan=False).encode()) > 10*1024**2:
             raise EvidenceError('Too many extracted details. Split the export.')
         return parsed
@@ -328,7 +332,17 @@ def _extract(name, data, offset, interval, video_start, ext):
                 prose.append((e,str(detail+' '+row['content'] if mail else detail)))
             events.append(e)
         except (ValueError,TypeError,OverflowError,OSError,KeyError,UnknownTimezoneWarning):errors.append(ref)
-    if ext in ('eml','msg','mbox'):
+    if ext in ('csv','xls','xlsx'):
+        from cdr import read
+        events, errors = read(ext,data,zone)
+    if not events and ext in ('csv','json','txt'):
+        from wifi import read as read_wifi
+        wifi_result = read_wifi(ext, data, zone)
+        if wifi_result:
+            events, errors = wifi_result
+    if events:
+        pass
+    elif ext in ('eml','msg','mbox'):
         for row,ref in mail_rows(ext,data):
             add(row,ref, (row['detail']+'\n'+row['content']) if row else '',mail=True)
     elif ext=='xml':

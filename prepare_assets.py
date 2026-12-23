@@ -24,6 +24,8 @@ def prepare(name, source, expected):
     print("Preparing", name, flush=True)
     with tempfile.TemporaryDirectory(dir=MODELS) as tmp:
         path = Path(tmp) / name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        destination.parent.mkdir(parents=True,exist_ok=True)
         if name == "places.db":
             with gzip.open(MODELS / source, "rb") as data, path.open("wb") as out:
                 shutil.copyfileobj(data, out)
