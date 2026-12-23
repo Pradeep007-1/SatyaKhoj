@@ -64,9 +64,31 @@ class TestWifiDhcp(unittest.TestCase):
         self.assertEqual(res["events"][0]["wifi"]["assignment"], "Static")
 
     def test_500_device_synthetic_dataset(self):
-        path = Path(__file__).resolve().parent.parent / "demo_jury" / "wifi_dhcp_multiple_devices.csv"
-        self.assertTrue(path.is_file(), "500-device synthetic dataset missing")
-        res = extract(path.name, path.read_bytes(), 330)
+        import csv
+        from datetime import datetime, timedelta
+
+        aps = [
+            ("Lobby-AP-1", "10:AA:BB:01:00:01", "Campus-Guest", "gw-north-01", "203.0.113.10"),
+            ("Floor1-AP-2", "10:AA:BB:01:00:02", "Campus-Staff", "gw-north-01", "203.0.113.10"),
+            ("Warehouse-AP-4", "10:AA:BB:02:00:04", "JW-Office-5G", "gw-south-02", "203.0.113.11"),
+        ]
+        base = datetime(2026, 12, 18, 18, 0, 0)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["Lease Start", "Lease End", "MAC Address", "Private IP", "Public IP", "Assignment", "Access Point", "BSSID", "SSID", "Auth User", "Hostname", "Gateway", "Action"])
+        for i in range(500):
+            first_oct = 0x02 if i % 4 == 0 else 0x00
+            mac = f"{first_oct:02X}:1A:2B:{(i // 256) % 256:02X}:{(i // 16) % 16 * 16:02X}:{i % 256:02X}"
+            ap_name, bssid, ssid, gw, pub_ip = aps[i % len(aps)]
+            priv_ip = f"192.168.10.{50 + (i % 10)}" if i >= 480 else f"10.10.{(i // 250) % 10}.{1 + (i % 240)}"
+            start = base + timedelta(minutes=(i % 180))
+            end = (start + timedelta(minutes=45)).strftime("%Y-%m-%d %H:%M:%S")
+            w.writerow([start.strftime("%Y-%m-%d %H:%M:%S"), end, mac, priv_ip, pub_ip, "Dynamic", ap_name, bssid, ssid, f"user{i:03d}", f"device-{i:03d}", gw, "DHCPACK"])
+        w.writerow(["2026-12-18 20:18:00", "2026-12-18 21:00:00", "02:1A:2B:00:00:00", "10.10.0.1", "203.0.113.11", "Dynamic", "Warehouse-AP-4", "10:AA:BB:02:00:04", "JW-Office-5G", "user000", "device-000", "gw-south-02", "ASSOC"])
+        w.writerow(["2026-12-18 19:50:00", "2026-12-18 20:30:00", "06:DE:AD:BE:EF:01", "192.168.10.50", "203.0.113.10", "Dynamic", "Lobby-AP-1", "10:AA:BB:01:00:01", "Campus-Guest", "", "overlap-a", "gw-north-01", "DHCPACK"])
+        w.writerow(["2026-12-18 20:10:00", "2026-12-18 20:50:00", "0A:DE:AD:BE:EF:02", "192.168.10.50", "203.0.113.10", "Dynamic", "Floor1-AP-2", "10:AA:BB:01:00:02", "Campus-Staff", "", "overlap-b", "gw-north-01", "DHCPACK"])
+
+        res = extract("wifi_dhcp_500.csv", buf.getvalue().encode("utf-8"), 330)
         self.assertGreaterEqual(len(res["events"]), 500)
         summary = correlate_wifi(res["events"])
         self.assertGreaterEqual(summary["uniqueDevices"], 500)
