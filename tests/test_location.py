@@ -8,7 +8,14 @@ def records(data):
 
 class HistoryTests(unittest.TestCase):
     def test_google_ist(self):
-        rows=extract("history.json",Path("demo/india-history.json").read_bytes(),330)['events']
+        rows=records({
+            "locations": [
+                {"timestamp":"2026-12-18T13:30:00Z","latitudeE7":286214000,"longitudeE7":772148000,"accuracy":30,"source":"GPS"},
+                {"timestamp":"2026-12-18T14:45:00Z","latitudeE7":284601000,"longitudeE7":770263500,"accuracy":26,"source":"GPS"},
+                {"timestamp":"2026-12-18T16:12:30Z","latitudeE7":279949000,"longitudeE7":763888000,"accuracy":15,"source":"GPS"},
+                {"timestamp":"2026-12-18T18:48:00Z","latitudeE7":269196200,"longitudeE7":757875000,"accuracy":24,"source":"GPS"}
+            ]
+        })
         self.assertEqual(rows[0]['time'],'2026-12-18T19:00:00')
         self.assertEqual(rows[-1]['time'],'2026-12-19T00:18:00')
         self.assertEqual(rows[-1]['nearby'],'Jaipur')

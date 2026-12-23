@@ -139,13 +139,16 @@ class CaseTests(unittest.TestCase):
         self.assertFalse(any(e['fid']==1 for e in self.case['events']))
 
     def test_live_packet(self):
-        body=Path('demo/statement.txt').read_text()
+        body='I stayed at Home from 8 PM to 10 PM on 18 December 2026.'
         suggestion=self.client.post('/suggest',base_url=self.base,headers={'X-SatyaKhoj':'1'},data={'text':body}).json
         self.assertEqual(suggestion,dict(start='20:00',end='22:00',place='Home',kind='At location',date='2026-12-18'))
         self.post('claim',body=body,kind='At location',place='Home',start='2026-12-18T20:00',end='2026-12-18T22:00')
-        for name in ('phone','router'):
-            with open('demo/'+name+'.csv','rb') as f:
-                self.post('import',files=(f,name+'.csv'),linked='1',device=name)
+        samples={
+            'phone': b'timestamp,type,location,detail,latitude,longitude\n2026-12-18 19:50:00,GPS,Home,Initial reading,18.51,73.88\n2026-12-18 20:01:00,GPS,Market,Device location,18.515,73.884\n2026-12-18 20:28:00,GPS,Home,Device location,18.51,73.88\n2026-12-18 21:32:00,GPS,Home,Device location,18.51,73.88\n',
+            'router': b'timestamp,type,location,detail\n2026-12-18 20:13:00,Wi-Fi,Home,Router session\n2026-12-18 21:41:22,Wi-Fi,Home,Router session\n',
+        }
+        for name,raw in samples.items():
+            self.post('import',files=(io.BytesIO(raw),name+'.csv'),linked='1',device=name)
         a=self.case['claims'][-1]
         self.assertEqual(a['status'],'conflict')
         phone=self.case['files'][-2]

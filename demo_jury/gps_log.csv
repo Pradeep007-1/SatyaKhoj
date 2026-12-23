@@ -1,0 +1,5 @@
+timestamp,type,location,detail,latitude,longitude
+2026-12-18 19:45:00,GPS,Jaipur,Device location,26.9110,75.7860
+2026-12-18 20:08:00,GPS,MI Road Jaipur,Device location,26.9154,75.8148
+2026-12-18 20:35:00,GPS,Jaipur Warehouse,Device location,26.9124,75.7873
+2026-12-18 21:20:00,GPS,Bani Park Jaipur,Device location,26.9245,75.7916
